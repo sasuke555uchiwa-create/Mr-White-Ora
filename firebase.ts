@@ -14,7 +14,19 @@ import firebaseConfig from './firebase-applet-config.json';
 
 const app = initializeApp(firebaseConfig);
 
-const appCheckSiteKey = import.meta.env.VITE_FIREBASE_APPCHECK_SITE_KEY?.trim();
+const envAppCheckSiteKey = import.meta.env.VITE_FIREBASE_APPCHECK_SITE_KEY?.trim() || '';
+const configAppCheckSiteKey =
+  typeof (firebaseConfig as { recaptchaSiteKey?: unknown }).recaptchaSiteKey === 'string'
+    ? (firebaseConfig as { recaptchaSiteKey: string }).recaptchaSiteKey.trim()
+    : '';
+const appCheckSiteKey = envAppCheckSiteKey || configAppCheckSiteKey;
+const appCheckSource: 'env' | 'config' | 'none' = envAppCheckSiteKey
+  ? 'env'
+  : configAppCheckSiteKey
+  ? 'config'
+  : 'none';
+let appCheckInitialized = false;
+
 if (typeof window !== 'undefined') {
   if (appCheckSiteKey) {
     try {
@@ -27,6 +39,7 @@ if (typeof window !== 'undefined') {
         provider: new ReCaptchaV3Provider(appCheckSiteKey),
         isTokenAutoRefreshEnabled: true,
       });
+      appCheckInitialized = true;
     } catch (err) {
       console.warn('Firebase App Check initialization skipped:', err);
     }
@@ -35,6 +48,18 @@ if (typeof window !== 'undefined') {
       'VITE_FIREBASE_APPCHECK_SITE_KEY is not configured; Cloud Functions with App Check enforcement may reject requests.'
     );
   }
+}
+
+export function getAppCheckStatus(): {
+  configured: boolean;
+  initialized: boolean;
+  source: 'env' | 'config' | 'none';
+} {
+  return {
+    configured: Boolean(appCheckSiteKey),
+    initialized: appCheckInitialized,
+    source: appCheckSource,
+  };
 }
 
 export const auth = getAuth(app);

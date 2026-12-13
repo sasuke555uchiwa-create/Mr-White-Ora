@@ -11,15 +11,20 @@ exports.getCallableOptions = getCallableOptions;
  * - In local dev, emulators, and unit tests, defaults to false unless overridden.
  */
 function resolveEnforceAppCheck(env = process.env) {
-    if (env.ENFORCE_APP_CHECK === 'true')
-        return true;
-    if (env.ENFORCE_APP_CHECK === 'false')
-        return false;
     const isEmulator = env.FUNCTIONS_EMULATOR === 'true';
     const isTest = env.NODE_ENV === 'test' || Boolean(env.VITEST);
     const isDeployedProd = !isEmulator &&
         !isTest &&
         Boolean(env.K_SERVICE || env.FUNCTION_TARGET || env.CLOUD_RUNTIME_CONFIG);
+    const normalizedFlag = env.ENFORCE_APP_CHECK?.trim().toLowerCase();
+    if (normalizedFlag === 'true')
+        return true;
+    if (normalizedFlag === 'false') {
+        if (isDeployedProd) {
+            console.warn('WARNING: ENFORCE_APP_CHECK=false is active in a deployed Cloud Functions environment.');
+        }
+        return false;
+    }
     return isDeployedProd;
 }
 exports.ENFORCE_APP_CHECK = resolveEnforceAppCheck();

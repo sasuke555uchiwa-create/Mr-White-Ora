@@ -1,9 +1,32 @@
+import fs from 'fs';
 import path from 'path';
 import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
 
 export default defineConfig(({ mode }) => {
-    loadEnv(mode, '.', '');
+    const env = loadEnv(mode, '.', '');
+    if (mode === 'production') {
+      let configSiteKey = '';
+      try {
+        const cfg = JSON.parse(
+          fs.readFileSync(path.resolve(__dirname, 'firebase-applet-config.json'), 'utf8')
+        ) as { recaptchaSiteKey?: string };
+        configSiteKey = (cfg.recaptchaSiteKey || '').trim();
+      } catch {
+        // Optional config check
+      }
+      const siteKey = (env.VITE_FIREBASE_APPCHECK_SITE_KEY || configSiteKey).trim();
+      if (!siteKey) {
+        if (process.env.REQUIRE_APP_CHECK === 'true') {
+          throw new Error(
+            'Production build failed: VITE_FIREBASE_APPCHECK_SITE_KEY is required when REQUIRE_APP_CHECK=true.'
+          );
+        }
+        console.warn(
+          '[BLACKSITE] VITE_FIREBASE_APPCHECK_SITE_KEY is unset; online Cloud Functions enforce App Check in production.'
+        );
+      }
+    }
     return {
       server: {
         port: 3000,

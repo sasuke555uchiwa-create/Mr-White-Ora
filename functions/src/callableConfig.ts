@@ -10,15 +10,23 @@ import { CallableOptions } from 'firebase-functions/v2/https';
 export function resolveEnforceAppCheck(
   env: Record<string, string | undefined> = process.env
 ): boolean {
-  if (env.ENFORCE_APP_CHECK === 'true') return true;
-  if (env.ENFORCE_APP_CHECK === 'false') return false;
-
   const isEmulator = env.FUNCTIONS_EMULATOR === 'true';
   const isTest = env.NODE_ENV === 'test' || Boolean(env.VITEST);
   const isDeployedProd =
     !isEmulator &&
     !isTest &&
     Boolean(env.K_SERVICE || env.FUNCTION_TARGET || env.CLOUD_RUNTIME_CONFIG);
+
+  const normalizedFlag = env.ENFORCE_APP_CHECK?.trim().toLowerCase();
+  if (normalizedFlag === 'true') return true;
+  if (normalizedFlag === 'false') {
+    if (isDeployedProd) {
+      console.warn(
+        'WARNING: ENFORCE_APP_CHECK=false is active in a deployed Cloud Functions environment.'
+      );
+    }
+    return false;
+  }
 
   return isDeployedProd;
 }

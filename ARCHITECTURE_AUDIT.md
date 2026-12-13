@@ -98,7 +98,7 @@ Root `package.json` separates verification into independent, composable scripts:
   - **6 Tactical Textures & Stamps**: `classified-paper.svg`, `tactical-map.svg`, `technical-carbon.svg`, `metallic-surface.svg`, `confidential-stamp.svg`, `dossier-ornament.svg`.
 - **Lazy-Loading & Layering Architecture**:
   - `BlacksiteScreenBackdrop` renders only the currently active screen's background behind a theme-aware `.blacksite-backdrop-scrim` (`z-0`), keeping non-modal content at `z-10` beneath `<Header z-20>` and isolating `fixed inset-0 z-50`/`z-[100]` handoff guards, ballot confirmations, and verdict modals outside `z-10` so privacy screens always cover header controls cleanly.
-  - `public/sw.js` (`blacksite-shell-v12`) precaches the 5 lightweight `navigation-artwork/*.webp` icons and caches static background assets via stale-while-revalidate on demand rather than precaching all 9 portrait WebPs in `SHELL_ASSETS`.
+  - `public/sw.js` (`blacksite-shell-v14`) precaches the 5 lightweight `navigation-artwork/*.webp` icons and caches static background assets via stale-while-revalidate on demand rather than precaching all 9 portrait WebPs in `SHELL_ASSETS`.
   - `tests/pwaAndAssets.test.ts` asserts on-disk integrity for all assets (including 512×512 alpha-transparent WebP headers on `BLACKSITE_NAV_ARTWORK`), full `GamePhase` coverage in `SCREEN_BACKGROUND_MAP`, valid SVG markup, and direct `BlacksiteScreenBackdrop` integration across all 21 application screens.
 
 ### 6.3 Phase 4.2.2: Premium Illustrated Navigation Artwork & Scrim Calibration
@@ -121,3 +121,30 @@ Root `package.json` separates verification into independent, composable scripts:
 - **Operation Events (`data/operationEvents.ts`)**: 16 balanced public modifier cards (`exposesSecretInfo: false`, `modifiesScoring: false`) toggleable in `GameSettingsScreen` and surfaced in `QuestionPhase` via `useOfflineMatch`.
 - **Offline Question & Challenge Library (`data/questionLibrary.ts` + `src/game/questionLibraryEngine.ts`)**: 60 curated prompts spanning 4 languages (`ar`, `tn` Tunisian Arabic, `en`, `fr`), 10 topic packs, 6 interaction styles, and `easy`/`hard` difficulty — accessible inside `QuestionPhase` and as a dedicated tab in `LanguageDictionary`.
 - **Future Nearby P2P Blueprint**: Documented in `docs/NEARBY_MULTIPLAYER_ARCHITECTURE.md` without exposing fake browser/Bluetooth UI controls.
+
+---
+
+## 8. Phase 1 Stabilization & Engineering Audit (December 2026)
+
+### 8.1 Dependency Resolution & Clean `npm ci`
+- **Root Cause**: Root `package.json` pinned `@firebase/rules-unit-testing@^6.0.0` (which requires peer `firebase@^13.0.0`) alongside `firebase@^12.11.0`, while `package-lock.json` was out of sync with `package.json` (previously generated/bypassed via `bun.lock`). This caused GitHub Actions `npm ci` to fail with `ERESOLVE`.
+- **Fix**: Downgraded `@firebase/rules-unit-testing` to `^5.0.2` (peer dependency `firebase@^12.0.0`) in `package.json` and regenerated `package-lock.json` cleanly via `npm install`, verified with clean `npm ci` and `npm --prefix functions ci` (no `--force` or `--legacy-peer-deps`).
+
+### 8.2 Firestore Database ID Investigation (Preserved — Console Verification Required)
+- **Observed Split Configuration** (all targeting GCP project `mercurial-yew-f6tp2`):
+  - `firebase.json` (`firestore[0].database`), `functions/src/firebaseAdmin.ts` (`FIRESTORE_DATABASE_ID`), `security_spec.md`, and `tests/securityAudit.test.ts`: `ai-studio-379d796d-f978-4bae-a5f9-9fa5f7f43ac4`
+  - `firebase-applet-config.json` (`firestoreDatabaseId`, consumed by root `firebase.ts`) and AI Studio `<ADDITIONAL_METADATA>`: `ai-studio-mrwhite3chatgptf-ce9cfaac-be2e-4b0e-83fe-da0bb6f3d0b2`
+- **Live Read-Only Probe Results**:
+  - `firebase firestore:databases:list --project mercurial-yew-f6tp2` returned `HTTP 403` (caller lacks admin IAM permissions).
+  - Read-only Firestore REST API checks showed `(default)` returns `404 NOT_FOUND`, while **both** `ai-studio-379d796d-f978-4bae-a5f9-9fa5f7f43ac4` and `ai-studio-mrwhite3chatgptf-ce9cfaac-be2e-4b0e-83fe-da0bb6f3d0b2` exist on `mercurial-yew-f6tp2` (`403 PERMISSION_DENIED` on unauthenticated read).
+- **Decision**: Preserved both configurations without guessing or deploying. Before any `firebase deploy`, verify in Firebase Console which database holds active `users`/`rooms`/`publicProfiles` collections and matches the deployed Cloud Functions target (`FIRESTORE_DATABASE_ID`).
+- **Emulator Wiring**: Added explicit `"emulators": { "firestore": { "host": "127.0.0.1", "port": 8080 } }` to `firebase.json` matching `firestore.rules.test.ts` and GitHub Actions CI.
+
+### 8.3 Firebase App Check & PWA Hardening
+- **Frontend (`firebase.ts`)**: Reads `VITE_FIREBASE_APPCHECK_SITE_KEY` with fallback to `firebaseConfig.recaptchaSiteKey`, exports `getAppCheckStatus()`, and strictly limits `VITE_FIREBASE_APPCHECK_DEBUG_TOKEN` to `import.meta.env.DEV`.
+- **Backend (`functions/src/callableConfig.ts`)**: Normalizes `ENFORCE_APP_CHECK?.trim().toLowerCase()`, maintains fail-closed `true` default, and logs an explicit warning if `ENFORCE_APP_CHECK=false` is configured in a deployed Cloud Functions environment.
+- **Build & CI (`vite.config.ts`, `.github/workflows/quality.yml`)**: Checks `VITE_FIREBASE_APPCHECK_SITE_KEY` / `recaptchaSiteKey` during production builds (warning by default, throwing when `REQUIRE_APP_CHECK=true`) and forwards `vars.VITE_FIREBASE_APPCHECK_SITE_KEY` into CI `npm run check`.
+- **PWA Service Worker (`public/sw.js`)**: Bumped cache to `blacksite-shell-v14`, added `firebaseappcheck.googleapis.com` and `a.run.app` to `BYPASS_HOSTS`, and guaranteed `Response.error()` fallbacks instead of resolving `undefined` when offline network fetches reject.
+- **Test & Security Coverage**: Expanded `firestore.rules.test.ts` (subcollection `list` denials, non-member `privatePlayers/{uid}` isolation, unauthenticated collection denials), `tests/securityAudit.test.ts`, and `tests/pwaAndAssets.test.ts`.
+- **Deferred Cleanup Note**: Legacy unreferenced `test-firestore.ts` (`fake-db-12345`) and monolithic UI files (`App.tsx`, `CaseFileScreen.tsx`, `OnlineGameScreen.tsx`, `QuestionPhase.tsx`) remain untouched in Phase 1 to preserve stability prior to Phase 2 modularization.
+

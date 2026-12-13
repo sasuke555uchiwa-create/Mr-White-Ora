@@ -48,6 +48,8 @@ jobs:
         run: npm --prefix functions run build
 
       - name: Run Root Quality Gate (typecheck, lint, lint:rules, test:unit, build)
+        env:
+          VITE_FIREBASE_APPCHECK_SITE_KEY: ${{ vars.VITE_FIREBASE_APPCHECK_SITE_KEY }}
         run: npm run check
 
       - name: Run Firestore Security Rules Emulator Tests

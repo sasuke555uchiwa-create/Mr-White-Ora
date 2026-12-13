@@ -1,4 +1,4 @@
-const CACHE_NAME = 'blacksite-shell-v13';
+const CACHE_NAME = 'blacksite-shell-v14';
 const SHELL_ASSETS = [
   '/',
   '/index.html',
@@ -36,8 +36,10 @@ const BYPASS_HOSTS = [
   'firebaseinstallations.googleapis.com',
   'firebasestorage.googleapis.com',
   'firebase.googleapis.com',
+  'firebaseappcheck.googleapis.com',
   'firebaseapp.com',
   'cloudfunctions.net',
+  'a.run.app',
   'accounts.google.com',
   'oauth2.googleapis.com',
   'www.googleapis.com',
@@ -109,7 +111,9 @@ self.addEventListener('fetch', (event) => {
           }
           return response;
         })
-        .catch(() => caches.match('/index.html'))
+        .catch(() =>
+          caches.match('/index.html').then((res) => res || caches.match('/') || Response.error())
+        )
     );
     return;
   }
@@ -142,7 +146,7 @@ self.addEventListener('fetch', (event) => {
           }
           return response;
         })
-        .catch(() => cached);
+        .catch(() => cached || Response.error());
 
       return cached || networkFetch;
     })

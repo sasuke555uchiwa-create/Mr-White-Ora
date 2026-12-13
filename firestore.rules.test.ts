@@ -467,4 +467,29 @@ describe('Firestore Security Rules', () => {
     await assertFails(deleteDoc(doc(aliceDb(), 'rooms', 'room_private')));
     await assertFails(deleteDoc(doc(aliceDb(), 'matchReports', 'room_private_match_1')));
   });
+
+  it('DENIES subcollection listing, non-member reading own privatePlayers path, and unauthenticated protected reads', async () => {
+    const unauthDb = testEnv.unauthenticatedContext().firestore();
+
+    // Even room host cannot list privatePlayers, privateMeta, or privateState
+    await assertFails(getDocs(collection(aliceDb(), 'rooms', 'room_private', 'privatePlayers')));
+    await assertFails(getDocs(collection(aliceDb(), 'rooms', 'room_private', 'privateMeta')));
+    await assertFails(getDocs(collection(aliceDb(), 'rooms', 'room_private', 'privateState')));
+
+    // Even if a privatePlayers/{bob} doc exists in room_private, Bob is denied if not in rooms/room_private.playerIds
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'rooms', 'room_private', 'privatePlayers', 'bob'), {
+        uid: 'bob',
+        role: 'citizen',
+        word: 'قهوة',
+      });
+    });
+    await assertFails(getDoc(doc(bobDb(), 'rooms', 'room_private', 'privatePlayers', 'bob')));
+
+    // Unauthenticated client cannot read waiting rooms, friendRequests, friendships, or matchReports
+    await assertFails(getDoc(doc(unauthDb, 'rooms', 'room_public')));
+    await assertFails(getDoc(doc(unauthDb, 'friendRequests', 'alice_bob')));
+    await assertFails(getDoc(doc(unauthDb, 'friendships', 'alice_bob')));
+    await assertFails(getDoc(doc(unauthDb, 'matchReports', 'room_private_match_1')));
+  });
 });

@@ -1021,16 +1021,28 @@ describe('P0 & P1 Security Audit Regression Suite', () => {
     // Deployed Cloud Functions runtime without explicit env flag -> fail closed (true)
     expect(resolveEnforceAppCheck({ K_SERVICE: 'createRoom' })).toBe(true);
     expect(resolveEnforceAppCheck({ FUNCTION_TARGET: 'createRoom' })).toBe(true);
-    // Explicit override always honored
+    // Explicit override always honored (including whitespace / case variants)
     expect(resolveEnforceAppCheck({ K_SERVICE: 'createRoom', ENFORCE_APP_CHECK: 'false' })).toBe(
+      false
+    );
+    expect(resolveEnforceAppCheck({ K_SERVICE: 'createRoom', ENFORCE_APP_CHECK: ' FALSE ' })).toBe(
       false
     );
     expect(resolveEnforceAppCheck({ FUNCTIONS_EMULATOR: 'true', ENFORCE_APP_CHECK: 'true' })).toBe(
       true
     );
+    expect(resolveEnforceAppCheck({ FUNCTIONS_EMULATOR: 'true', ENFORCE_APP_CHECK: ' TRUE ' })).toBe(
+      true
+    );
     // Local emulator / Vitest defaults to false
     expect(resolveEnforceAppCheck({ FUNCTIONS_EMULATOR: 'true' })).toBe(false);
     expect(resolveEnforceAppCheck({ NODE_ENV: 'test', VITEST: 'true' })).toBe(false);
+
+    // Frontend firebase.ts exposes App Check status helper and gates debug tokens to DEV only
+    const firebaseSrc = fs.readFileSync(path.resolve(process.cwd(), 'firebase.ts'), 'utf8');
+    expect(firebaseSrc).toContain('VITE_FIREBASE_APPCHECK_SITE_KEY');
+    expect(firebaseSrc).toContain('export function getAppCheckStatus');
+    expect(firebaseSrc).toMatch(/import\.meta\.env\.DEV\s*&&\s*debugToken/);
 
     // Shared callable options always expose enforceAppCheck boolean
     const opts = getCallableOptions();

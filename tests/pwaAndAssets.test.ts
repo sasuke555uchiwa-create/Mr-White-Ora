@@ -74,13 +74,18 @@ describe('PWA Manifest, Service Worker & HTML Entry Validation', () => {
       expect(fs.statSync(diskPath).size).toBeGreaterThan(0);
     }
 
+    expect(swSource).toMatch(/const CACHE_NAME = 'blacksite-shell-v\d+';/);
+    expect(swSource).toContain('cacheNames.filter((name) => name !== CACHE_NAME)');
     expect(swSource).toContain("'firestore.googleapis.com'");
     expect(swSource).toContain("'identitytoolkit.googleapis.com'");
     expect(swSource).toContain("'securetoken.googleapis.com'");
+    expect(swSource).toContain("'firebaseappcheck.googleapis.com'");
     expect(swSource).toContain("'cloudfunctions.net'");
+    expect(swSource).toContain("'a.run.app'");
     expect(swSource).toContain("url.pathname.startsWith('/api/')");
     expect(swSource).toContain("url.pathname.startsWith('/node_modules/')");
     expect(swSource).toContain("url.pathname.startsWith('/@')");
+    expect(swSource).toContain('Response.error()');
   });
 
   it('validates index.html title, BLACKSITE metadata, manifest, icons, SW script, and entry module', () => {
