@@ -68,6 +68,7 @@ export const MafiaNightScreen: React.FC<MafiaNightScreenProps> = ({ match, onCom
           cta: 'فتح قائمة أعضاء المافيا',
           title: 'تنسيق المافيا الافتتاحي',
           desc: 'هذه ليلة تعارف فقط. لا يُخرج أي لاعب في الليلة الأولى. تبدأ القدرات الليلية في الليالي القادمة.',
+          soloNote: 'أنت عضو المافيا الوحيد في هذه الجولة.',
           done: 'إخفاء الشاشة والمتابعة إلى الفجر',
         },
         mafia: {
@@ -83,6 +84,7 @@ export const MafiaNightScreen: React.FC<MafiaNightScreenProps> = ({ match, onCom
           title: 'درع الحماية الليلي',
           desc: 'اختر لاعباً لحمايته هذه الليلة من هجوم المافيا:',
           consecutiveBlocked: 'لا يمكن حماية نفس اللاعب ليلتين متتاليتين.',
+          blockedBadge: 'حُمي الليلة السابقة',
           done: 'تأكيد الحماية وإغلاق الشاشة',
         },
         detective: {
@@ -106,6 +108,7 @@ export const MafiaNightScreen: React.FC<MafiaNightScreenProps> = ({ match, onCom
           cta: 'Afficher les alliés Mafia',
           title: 'Nuit d’ouverture — Coordination',
           desc: 'Nuit d’introduction uniquement : aucune élimination. Les capacités commencent la nuit suivante.',
+          soloNote: 'Vous êtes le seul membre de la Mafia dans cette manche.',
           done: 'Masquer et passer à l’aube',
         },
         mafia: {
@@ -121,6 +124,7 @@ export const MafiaNightScreen: React.FC<MafiaNightScreenProps> = ({ match, onCom
           title: 'Protection Médicale',
           desc: 'Choisissez qui protéger cette nuit :',
           consecutiveBlocked: 'Impossible de protéger la même personne deux nuits de suite.',
+          blockedBadge: 'Protégé hier',
           done: 'Valider la protection et masquer',
         },
         detective: {
@@ -144,6 +148,7 @@ export const MafiaNightScreen: React.FC<MafiaNightScreenProps> = ({ match, onCom
           cta: 'Reveal Mafia Allies',
           title: 'Opening Coordination Night',
           desc: 'Introductory round only — no player is removed tonight. Night abilities activate on subsequent nights.',
+          soloNote: 'You are the sole Mafia operative in this operation.',
           done: 'Hide Screen & Proceed to Dawn',
         },
         mafia: {
@@ -159,6 +164,7 @@ export const MafiaNightScreen: React.FC<MafiaNightScreenProps> = ({ match, onCom
           title: 'Night Protection Shield',
           desc: 'Select one living player to shield tonight:',
           consecutiveBlocked: 'Cannot guard the same target two consecutive nights.',
+          blockedBadge: 'Guarded last night',
           done: 'Confirm Shield & Hide Screen',
         },
         detective: {
@@ -212,7 +218,7 @@ export const MafiaNightScreen: React.FC<MafiaNightScreenProps> = ({ match, onCom
           icon={<Moon size={20} className="text-danger-text" />}
           action={
             <StatusIndicator tone="neutral">
-              <span className="tabular-nums">
+              <span dir="ltr" className="tabular-nums">
                 {stepIdx + 1} / {steps.length}
               </span>
             </StatusIndicator>
@@ -277,7 +283,7 @@ export const MafiaNightScreen: React.FC<MafiaNightScreenProps> = ({ match, onCom
                   ))}
                   {getMafiaTeammatesForPlayer(match.players, livingMafia[0]?.id || '').length === 0 && (
                     <p className="text-xs text-text-muted col-span-full text-center py-2">
-                      {livingMafia[0]?.name}
+                      {copy.steps.mafia_coordination.soloNote}
                     </p>
                   )}
                 </div>
@@ -333,6 +339,11 @@ export const MafiaNightScreen: React.FC<MafiaNightScreenProps> = ({ match, onCom
                           <span className="text-xs font-bold text-text-main truncate max-w-full">
                             {target.name}
                           </span>
+                          {check.reason === 'CONSECUTIVE_PROTECTION_BLOCKED' && (
+                            <span className="text-[10px] font-semibold text-danger-text text-center leading-tight">
+                              {copy.steps.doctor.blockedBadge}
+                            </span>
+                          )}
                         </InteractiveCard>
                       );
                     })}
@@ -391,19 +402,30 @@ export const MafiaNightScreen: React.FC<MafiaNightScreenProps> = ({ match, onCom
                     </TacticalButton>
                   )}
 
-                  {scanResult !== null && (
-                    <div
-                      className={`p-4 rounded-[12px] border text-center font-extrabold text-sm ${
-                        scanResult === 'mafia'
-                          ? 'bg-[#963F46]/18 border-[#963F46] text-danger-text'
-                          : 'bg-[#668F9A]/18 border-[#668F9A] text-cyan-text'
-                      }`}
-                    >
-                      {scanResult === 'mafia'
-                        ? copy.steps.detective.resultMafia
-                        : copy.steps.detective.resultCity}
-                    </div>
-                  )}
+                  {scanResult !== null && (() => {
+                    const scanned = match.players.find((p) => p.id === detectiveTargetId);
+                    return (
+                      <div
+                        className={`p-4 rounded-[12px] border text-center space-y-2 font-extrabold text-sm ${
+                          scanResult === 'mafia'
+                            ? 'bg-[#963F46]/18 border-[#963F46] text-danger-text'
+                            : 'bg-[#668F9A]/18 border-[#668F9A] text-cyan-text'
+                        }`}
+                      >
+                        {scanned && (
+                          <div className="flex items-center justify-center gap-2 text-xs text-text-main">
+                            <Avatar avatar={scanned.avatar} name={scanned.name} size={26} />
+                            <span>{scanned.name}</span>
+                          </div>
+                        )}
+                        <p>
+                          {scanResult === 'mafia'
+                            ? copy.steps.detective.resultMafia
+                            : copy.steps.detective.resultCity}
+                        </p>
+                      </div>
+                    );
+                  })()}
                 </div>
               )}
             </ClassifiedDossierPanel>

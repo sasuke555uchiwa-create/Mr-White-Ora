@@ -13,7 +13,7 @@ import {
   MafiaRoleId,
 } from './mafiaTypes';
 
-export const MAFIA_CASE_FILE_SCHEMA_VERSION = 1;
+export const MAFIA_CASE_FILE_SCHEMA_VERSION = 2;
 
 function mapMafiaRoleToCompatRole(role: MafiaRoleId): PlayerRole {
   switch (role) {
@@ -42,9 +42,7 @@ function buildMafiaAwards(state: MafiaMatchState): MafiaCaseFileAward[] {
     recipientName: doctor && successfulProtections > 0 ? doctor.name : null,
     metricValue: successfulProtections > 0 ? successfulProtections : null,
     reasonKey:
-      successfulProtections > 0
-        ? 'mafiaAwardDoctorSaved'
-        : 'mafiaAwardDoctorNone',
+      successfulProtections > 0 ? 'mafiaAwardDoctorSaved' : 'mafiaAwardDoctorNone',
   });
 
   // 2. Sharp Detective — accurate Mafia finds during nights
@@ -57,11 +55,10 @@ function buildMafiaAwards(state: MafiaMatchState): MafiaCaseFileAward[] {
     recipientId: detective && detectiveHits > 0 ? detective.id : null,
     recipientName: detective && detectiveHits > 0 ? detective.name : null,
     metricValue: detectiveHits > 0 ? detectiveHits : null,
-    reasonKey:
-      detectiveHits > 0 ? 'mafiaAwardDetectiveHit' : 'mafiaAwardDetectiveNone',
+    reasonKey: detectiveHits > 0 ? 'mafiaAwardDetectiveHit' : 'mafiaAwardDetectiveNone',
   });
 
-  // 3. Shadow Syndicate — surviving Mafia member on Mafia victory (or boss cover)
+  // 3. Shadow Syndicate — surviving Mafia member on Mafia victory
   const winningMafia =
     state.winner === 'mafia'
       ? state.players.find((p) => p.faction === 'mafia' && p.isAlive) ||
@@ -71,7 +68,9 @@ function buildMafiaAwards(state: MafiaMatchState): MafiaCaseFileAward[] {
     awardId: 'SHADOW_SYNDICATE',
     recipientId: winningMafia?.id ?? null,
     recipientName: winningMafia?.name ?? null,
-    metricValue: winningMafia ? state.nightAuditLog.filter((n) => Boolean(n.eliminatedPlayerId)).length : null,
+    metricValue: winningMafia
+      ? state.nightAuditLog.filter((n) => Boolean(n.eliminatedPlayerId)).length
+      : null,
     reasonKey: winningMafia ? 'mafiaAwardSyndicateWin' : 'mafiaAwardSyndicateNone',
   });
 
@@ -108,13 +107,16 @@ export function buildMafiaCaseFile(params: {
   const playerDossiers: CaseFilePlayerDossier[] = state.players.map((p) => {
     const won = p.faction === state.winner;
     const compatRole = mapMafiaRoleToCompatRole(p.role);
-    let votesCast = 0;
+    let totalVotesCast = 0;
+    let verifiableVotesCast = 0;
     let accurateVotes = 0;
+
     state.voteHistory.forEach((vr) => {
       const targetId = vr.votesByVoterId[p.id];
       if (!targetId) return;
-      votesCast += 1;
+      totalVotesCast += 1;
       if (targetId !== 'ABSTAIN') {
+        verifiableVotesCast += 1;
         const target = state.players.find((tp) => tp.id === targetId);
         if (target && target.faction !== p.faction) {
           accurateVotes += 1;
@@ -131,14 +133,18 @@ export function buildMafiaCaseFile(params: {
       isImpostor: p.faction === 'mafia',
       survived: p.isAlive,
       eliminatedRound: p.eliminatedRound,
-      pointsEarned: won ? 10 : 2,
+      // Mafia mode does not invent Mr. White points or arbitrary XP
+      pointsEarned: 0,
       won,
       cluesCount: 0,
-      totalVotesCast: votesCast,
-      verifiableVotesCast: votesCast,
+      totalVotesCast,
+      verifiableVotesCast,
       accurateVotes,
-      voteAccuracyPct: votesCast > 0 ? Math.round((accurateVotes / votesCast) * 100) : null,
-      voteAccuracyStatus: votesCast > 0 ? 'verified' : 'insufficient_data',
+      voteAccuracyPct:
+        verifiableVotesCast > 0
+          ? Math.round((accurateVotes / verifiableVotesCast) * 100)
+          : null,
+      voteAccuracyStatus: verifiableVotesCast > 0 ? 'verified' : 'insufficient_data',
       awardsEarned: [],
     };
   });
@@ -159,7 +165,9 @@ export function buildMafiaCaseFile(params: {
     mostVotedName: vr.tally[0]?.targetName ?? null,
     eliminatedIds: vr.eliminatedPlayerId ? [vr.eliminatedPlayerId] : [],
     eliminatedNames: vr.eliminatedPlayerName ? [vr.eliminatedPlayerName] : [],
-    eliminatedRoles: vr.eliminatedPlayerRole ? [mapMafiaRoleToCompatRole(vr.eliminatedPlayerRole)] : [],
+    eliminatedRoles: vr.eliminatedPlayerRole
+      ? [mapMafiaRoleToCompatRole(vr.eliminatedPlayerRole)]
+      : [],
     wasSavedBySpecial: null,
     bouncedFromName: null,
     tieBroken: vr.outcome === 'tie_revote' || vr.outcome === 'tie_no_elimination',
@@ -167,17 +175,34 @@ export function buildMafiaCaseFile(params: {
     mrWhiteGuess: null,
   }));
 
-  const events: CaseFileEvent[] = state.publicEvents.map((ev) => ({
-    id: ev.id,
-    round: ev.roundNumber,
-    type: ev.type === 'doctor_save' ? 'shield_block' : 'player_eliminated',
-    targetName: ev.subjectName || undefined,
-  }));
+  // Map ONLY true eliminations and Doctor saves into CaseFileEvent[] — never misclassify victory/ties as eliminations!
+  const events: CaseFileEvent[] = [];
+  state.publicEvents.forEach((ev) => {
+    if (ev.type === 'doctor_save') {
+      events.push({
+        id: ev.id,
+        round: ev.roundNumber,
+        type: 'shield_block',
+        targetName: ev.subjectName || undefined,
+      });
+    } else if (ev.type === 'night_removal' || ev.type === 'vote_removal') {
+      events.push({
+        id: ev.id,
+        round: ev.roundNumber,
+        type: 'player_eliminated',
+        targetName: ev.subjectName || undefined,
+        outcome: ev.type,
+      });
+    }
+  });
 
   const successfulProtections = state.nightAuditLog.filter((n) => n.wasSavedByDoctor).length;
-  const investigationsCount = state.nightAuditLog.filter((n) => Boolean(n.detectiveTargetId)).length;
+  const investigationsCount = state.nightAuditLog.filter((n) =>
+    Boolean(n.detectiveTargetId)
+  ).length;
 
   const mafiaSummary: MafiaCaseFileSummary = {
+    schemaVersion: MAFIA_CASE_FILE_SCHEMA_VERSION,
     winningFaction: state.winner,
     winReason: state.winReason,
     daysCount: state.dayNumber,
@@ -209,8 +234,8 @@ export function buildMafiaCaseFile(params: {
     playerCount: state.players.length,
     roundCount: Math.max(state.dayNumber, state.nightNumber, 1),
     winner: state.winner === 'city' ? 'citizens' : 'impostor',
-    winningFaction: state.winner === 'city' ? 'citizens' : 'undercover_solo',
-    winReason: state.winner === 'city' ? 'impostor_caught' : 'citizens_wrong_vote',
+    winningFaction: state.winner === 'city' ? 'city_faction' : 'mafia_syndicate',
+    winReason: state.winReason,
     winningMrWhiteId: null,
     secretWord: 'MAFIA: SHADOW CITY',
     undercoverWord: '',

@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { MessageSquare, Pause, Play, Scale, ShieldAlert } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { MessageSquare, Pause, Play, ShieldAlert } from 'lucide-react';
 import { MafiaMatchState } from '../../src/game/mafia/mafiaTypes';
 import { getSettings } from '../../services/storageService';
 import { playSound } from '../../services/soundService';
@@ -31,27 +31,42 @@ export const MafiaDiscussionScreen: React.FC<MafiaDiscussionScreenProps> = ({
   const isRTL = ['ar', 'sa'].includes(lang);
   const langKey = isRTL ? 'ar' : lang === 'fr' ? 'fr' : 'en';
 
-  const isDefense = match.phase === 'defense';
-  const initialSeconds = isDefense ? 45 : match.settings.discussionDurationSeconds;
-
-  const [timeLeft, setTimeLeft] = useState(initialSeconds);
+  const durationSeconds = Math.max(15, match.settings.discussionDurationSeconds);
+  const [timeLeft, setTimeLeft] = useState(durationSeconds);
   const [isPaused, setIsPaused] = useState(false);
 
-  useEffect(() => {
-    setTimeLeft(isDefense ? 45 : match.settings.discussionDurationSeconds);
-    setIsPaused(false);
-  }, [isDefense, match.dayNumber, match.settings.discussionDurationSeconds]);
+  const autoAdvancedRef = useRef(false);
+  const onProceedRef = useRef(onProceedToDefenseOrVoting);
+  onProceedRef.current = onProceedToDefenseOrVoting;
 
   useEffect(() => {
-    if (isPaused || timeLeft <= 0) return;
+    setTimeLeft(durationSeconds);
+    setIsPaused(false);
+    autoAdvancedRef.current = false;
+  }, [match.dayNumber, durationSeconds]);
+
+  useEffect(() => {
+    if (isPaused) return;
+    if (timeLeft <= 0) {
+      if (!autoAdvancedRef.current) {
+        autoAdvancedRef.current = true;
+        onProceedRef.current();
+      }
+      return;
+    }
+
     const timer = window.setInterval(() => {
       setTimeLeft((prev) => {
         const next = Math.max(0, prev - 1);
-        if (next === 0 && prev === 1) playSound('timeUp');
-        else if (next > 0 && next <= 5) playSound('tick');
+        if (next === 0 && prev === 1) {
+          playSound('timeUp');
+        } else if (next > 0 && next <= 5) {
+          playSound('tick');
+        }
         return next;
       });
     }, 1000);
+
     return () => window.clearInterval(timer);
   }, [isPaused, timeLeft]);
 
@@ -61,53 +76,47 @@ export const MafiaDiscussionScreen: React.FC<MafiaDiscussionScreenProps> = ({
 
   const copy = {
     ar: {
-      badge: isDefense ? 'جلسة الدفاع' : `اليوم ${match.dayNumber} · النقاش`,
-      title: isDefense ? 'دفاع المرشحين للتصويت' : 'مناقشة المدينة',
-      subtitle: isDefense
-        ? 'يقدّم كل لاعب مرشح دفاعه الموجز قبل بدء التصويت السري.'
-        : 'ناقشوا القرائن ورشّحوا المشتبه بهم إن أردتم قبل فتح التصويت السري.',
+      badge: `اليوم ${match.dayNumber} · النقاش`,
+      title: 'مناقشة المدينة',
+      subtitle: 'ناقشوا القرائن ورشّحوا المشتبه بهم إن أردتم قبل فتح التصويت السري.',
       nomHint: match.settings.enableNominationDefense
-        ? 'اضغط على اسم أي لاعب لترشيحه لجلسة الدفاع (اختياري):'
+        ? 'اضغط على أي لاعب لترشيحه للدفاع وحصر التصويت في المرشحين (اختياري):'
         : 'اللاعبون المشاركون في الطاولة:',
       nominated: 'مرشح للدفاع',
       removed: 'خارج الجولة',
       speakerHint: `ترتيب البداية المقترح: ${livingPlayers[match.dayNumber % livingPlayers.length]?.name || ''}`,
       openVoting:
-        !isDefense && match.settings.enableNominationDefense && nominatedPlayers.length > 0
+        match.settings.enableNominationDefense && nominatedPlayers.length > 0
           ? `بدء دفاع المرشحين (${nominatedPlayers.length})`
           : 'فتح التصويت السري',
     },
     fr: {
-      badge: isDefense ? 'DÉFENSE' : `JOUR ${match.dayNumber} · DÉBAT`,
-      title: isDefense ? 'Défense des nominés' : 'Débat de la Cité',
-      subtitle: isDefense
-        ? 'Chaque nominé dispose d’un court temps de parole avant le vote.'
-        : 'Débattez librement et désignez les suspects avant le vote secret.',
+      badge: `JOUR ${match.dayNumber} · DÉBAT`,
+      title: 'Débat de la Cité',
+      subtitle: 'Débattez librement et désignez les suspects avant le vote secret.',
       nomHint: match.settings.enableNominationDefense
-        ? 'Touchez un joueur pour le nominer pour la défense (optionnel) :'
+        ? 'Touchez un joueur pour le nominer (limite ensuite le vote aux nominés) :'
         : 'Joueurs en vie :',
       nominated: 'Nominé',
       removed: 'Hors manche',
       speakerHint: `Premier orateur suggéré : ${livingPlayers[match.dayNumber % livingPlayers.length]?.name || ''}`,
       openVoting:
-        !isDefense && match.settings.enableNominationDefense && nominatedPlayers.length > 0
+        match.settings.enableNominationDefense && nominatedPlayers.length > 0
           ? `Passer à la défense (${nominatedPlayers.length})`
           : 'Ouvrir le vote secret',
     },
     en: {
-      badge: isDefense ? 'DEFENSE FLOOR' : `DAY ${match.dayNumber} · DEBATE`,
-      title: isDefense ? 'Defense Statements' : 'City Discussion',
-      subtitle: isDefense
-        ? 'Nominated operatives state their defense briefly before secret ballots open.'
-        : 'Compare observations and optionally nominate suspects before secret voting.',
+      badge: `DAY ${match.dayNumber} · DEBATE`,
+      title: 'City Discussion',
+      subtitle: 'Compare observations and optionally nominate suspects before secret voting.',
       nomHint: match.settings.enableNominationDefense
-        ? 'Tap any living player to nominate for defense (optional):'
+        ? 'Tap living players to nominate for defense & restrict the upcoming ballot (optional):'
         : 'Active operatives at the table:',
       nominated: 'Nominated',
       removed: 'Out',
       speakerHint: `Suggested opening speaker: ${livingPlayers[match.dayNumber % livingPlayers.length]?.name || ''}`,
       openVoting:
-        !isDefense && match.settings.enableNominationDefense && nominatedPlayers.length > 0
+        match.settings.enableNominationDefense && nominatedPlayers.length > 0
           ? `Hear Defense (${nominatedPlayers.length})`
           : 'Proceed to Secret Vote',
     },
@@ -126,47 +135,48 @@ export const MafiaDiscussionScreen: React.FC<MafiaDiscussionScreenProps> = ({
           badge={<ClassifiedStamp tone="cyan">{copy.badge}</ClassifiedStamp>}
           title={copy.title}
           subtitle={copy.subtitle}
-          icon={isDefense ? <Scale size={20} className="text-primary-text" /> : <MessageSquare size={20} className="text-cyan-text" />}
+          icon={<MessageSquare size={20} className="text-cyan-text" />}
           action={
             <button
               type="button"
               onClick={() => setIsPaused((p) => !p)}
-              className="min-w-[44px] min-h-[44px] px-3 rounded-[10px] bg-bg-card border border-border-strong flex items-center gap-2 font-mono-code font-bold text-sm tabular-nums text-text-main"
+              aria-label={isPaused ? 'Resume discussion timer' : 'Pause discussion timer'}
+              className={`min-w-[44px] min-h-[44px] px-3 rounded-[10px] bg-bg-card border flex items-center gap-2 font-mono-code font-bold text-sm tabular-nums ${
+                timeLeft <= 10
+                  ? 'border-[#963F46] text-danger-text'
+                  : 'border-border-strong text-text-main'
+              }`}
             >
               {isPaused ? <Play size={15} /> : <Pause size={15} />}
-              <span>
+              <span dir="ltr">
                 {mins}:{String(secs).padStart(2, '0')}
               </span>
             </button>
           }
         />
 
-        {!isDefense && (
-          <IntelligencePanel className="p-3.5 flex items-center justify-between gap-2 text-xs font-bold text-cyan-text">
-            <span>{copy.speakerHint}</span>
-            <StatusIndicator tone="cyan">
-              <span className="tabular-nums">
-                {livingPlayers.length} / {match.players.length}
-              </span>
-            </StatusIndicator>
-          </IntelligencePanel>
-        )}
+        <IntelligencePanel className="p-3.5 flex items-center justify-between gap-2 text-xs font-bold text-cyan-text">
+          <span>{copy.speakerHint}</span>
+          <StatusIndicator tone="cyan">
+            <span dir="ltr" className="tabular-nums">
+              {livingPlayers.length} / {match.players.length}
+            </span>
+          </StatusIndicator>
+        </IntelligencePanel>
 
         <IntelligencePanel className="p-4 space-y-3">
-          <p className="text-xs font-bold text-text-muted">
-            {isDefense ? copy.title : copy.nomHint}
-          </p>
+          <p className="text-xs font-bold text-text-muted">{copy.nomHint}</p>
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-            {(isDefense ? nominatedPlayers : livingPlayers).map((p) => {
+            {livingPlayers.map((p) => {
               const isNominated = match.nominatedPlayerIds.includes(p.id);
               return (
                 <InteractiveCard
                   key={p.id}
                   selected={isNominated}
                   accent="gold"
-                  disabled={isDefense || !match.settings.enableNominationDefense}
+                  disabled={!match.settings.enableNominationDefense}
                   onClick={() => {
-                    if (isDefense || !match.settings.enableNominationDefense) return;
+                    if (!match.settings.enableNominationDefense) return;
                     onToggleNomination(p.id);
                   }}
                   className="p-3 flex flex-col items-center gap-2 text-center"
@@ -186,7 +196,7 @@ export const MafiaDiscussionScreen: React.FC<MafiaDiscussionScreenProps> = ({
             })}
           </div>
 
-          {removedPlayers.length > 0 && !isDefense && (
+          {removedPlayers.length > 0 && (
             <div className="pt-3 border-t border-border/70 flex flex-wrap gap-2">
               {removedPlayers.map((rp) => (
                 <span
@@ -206,7 +216,11 @@ export const MafiaDiscussionScreen: React.FC<MafiaDiscussionScreenProps> = ({
               variant="danger"
               size="lg"
               fullWidth
-              onClick={onProceedToDefenseOrVoting}
+              onClick={() => {
+                if (autoAdvancedRef.current) return;
+                autoAdvancedRef.current = true;
+                onProceedToDefenseOrVoting();
+              }}
               icon={<BlacksiteIcon name="secretVote" size={18} />}
             >
               {copy.openVoting}

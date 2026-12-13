@@ -2,10 +2,14 @@ import { useCallback, useEffect, useState } from 'react';
 import { ClassifiedCaseFile, GamePhase } from '../types';
 import {
   advanceAfterVoteResult,
+  advanceDefenseTurn,
   advanceFromDawn,
+  applyVotingTimeoutAbstentions,
+  cancelVotingOnTimeout,
   clearConfidentialNightFeedback,
   createMafiaMatch,
   getDefaultMafiaSettings,
+  markMafiaRoleRevealCompleted,
   resolveMafiaNight,
   resolveMafiaVoting,
   startNominationDefenseOrVoting,
@@ -34,6 +38,9 @@ interface UseMafiaMatchOptions {
 }
 
 export function phaseFromMafiaState(state: MafiaMatchState): GamePhase {
+  if (state.roleRevealCompleted === false && state.phase === 'opening_night') {
+    return GamePhase.MAFIA_REVEAL;
+  }
   switch (state.phase) {
     case 'opening_night':
     case 'night':
@@ -41,8 +48,9 @@ export function phaseFromMafiaState(state: MafiaMatchState): GamePhase {
     case 'dawn':
       return GamePhase.MAFIA_DAWN;
     case 'discussion':
-    case 'defense':
       return GamePhase.MAFIA_DISCUSSION;
+    case 'defense':
+      return GamePhase.MAFIA_DEFENSE;
     case 'voting':
       return GamePhase.MAFIA_VOTING;
     case 'vote_result':
@@ -56,15 +64,19 @@ export function useMafiaMatch({ navigate }: UseMafiaMatchOptions) {
   const [tempPlayers, setTempPlayers] = useState<MafiaPlayerInput[]>([]);
   const [matchState, setMatchState] = useState<MafiaMatchState | null>(null);
   const [latestCaseFile, setLatestCaseFile] = useState<ClassifiedCaseFile | null>(null);
-  const [savedSavedSession] = useState<MafiaMatchState | null>(() => loadActiveMafiaMatch());
+  const [savedSavedSession, setSavedSavedSession] = useState<MafiaMatchState | null>(() =>
+    loadActiveMafiaMatch()
+  );
 
-  // Persist active match locally while running; clear or keep finalized cleanly
+  // Persist active match locally while running; clear & update resumable snapshot when ended
   useEffect(() => {
     if (!matchState) return;
-    if (matchState.phase === 'ended') {
+    if (matchState.phase === 'ended' || matchState.winner != null) {
       clearActiveMafiaMatch();
+      setSavedSavedSession(null);
     } else {
       saveActiveMafiaMatch(matchState);
+      setSavedSavedSession(matchState);
     }
   }, [matchState]);
 
@@ -98,8 +110,10 @@ export function useMafiaMatch({ navigate }: UseMafiaMatchOptions) {
 
   const finishRoleReveal = useCallback(() => {
     if (!matchState) return;
+    const next = markMafiaRoleRevealCompleted(matchState);
+    setMatchState(next);
     playSound('handoff');
-    navigate(phaseFromMafiaState(matchState));
+    navigate(phaseFromMafiaState(next));
   }, [matchState, navigate]);
 
   const completeNightPhase = useCallback(
@@ -164,16 +178,33 @@ export function useMafiaMatch({ navigate }: UseMafiaMatchOptions) {
     if (!matchState) return;
     const next = startNominationDefenseOrVoting(matchState);
     setMatchState(next);
-    playSound('vote');
+    playSound(next.phase === 'defense' ? 'dossierOpen' : 'vote');
     navigate(phaseFromMafiaState(next));
   }, [matchState, navigate]);
+
+  const advanceDefense = useCallback(
+    (skipped = false) => {
+      if (!matchState || matchState.phase !== 'defense') return;
+      const next = advanceDefenseTurn(matchState, { skipped });
+      setMatchState(next);
+      if (next.phase === 'voting') {
+        playSound('vote');
+        navigate(GamePhase.MAFIA_VOTING);
+      } else {
+        playSound('click');
+      }
+    },
+    [matchState, navigate]
+  );
 
   const completeSecretVoting = useCallback(
     (votesByVoterId: Record<string, string>) => {
       if (!matchState) return;
       let next = matchState;
       Object.entries(votesByVoterId).forEach(([voterId, targetId]) => {
-        next = submitMafiaVote(next, voterId, targetId);
+        if (next.pendingVotes[voterId] === undefined) {
+          next = submitMafiaVote(next, voterId, targetId);
+        }
       });
       const resolved = finalizeIfEnded(resolveMafiaVoting(next));
       setMatchState(resolved);
@@ -191,6 +222,49 @@ export function useMafiaMatch({ navigate }: UseMafiaMatchOptions) {
     [matchState, finalizeIfEnded, navigate]
   );
 
+  const completeVotingWithTimeoutAbstentions = useCallback(
+    (partialVotes: Record<string, string>) => {
+      if (!matchState) return;
+      let next = matchState;
+      Object.entries(partialVotes).forEach(([voterId, targetId]) => {
+        if (next.pendingVotes[voterId] === undefined) {
+          next = submitMafiaVote(next, voterId, targetId);
+        }
+      });
+      next = applyVotingTimeoutAbstentions(next);
+      const resolved = finalizeIfEnded(resolveMafiaVoting(next, Date.now(), { timedOut: true }));
+      setMatchState(resolved);
+      if (resolved.winner) {
+        navigate(GamePhase.MAFIA_RESULT);
+      } else {
+        if (resolved.latestVoteRecord?.eliminatedPlayerId) {
+          playSound('eliminate');
+        } else {
+          playSound('voteClose');
+        }
+        navigate(GamePhase.MAFIA_VOTE_RESULT);
+      }
+    },
+    [matchState, finalizeIfEnded, navigate]
+  );
+
+  const cancelTimedOutVoting = useCallback(
+    (partialVotes: Record<string, string>) => {
+      if (!matchState) return;
+      let next = matchState;
+      Object.entries(partialVotes).forEach(([voterId, targetId]) => {
+        if (next.pendingVotes[voterId] === undefined) {
+          next = submitMafiaVote(next, voterId, targetId);
+        }
+      });
+      const resolved = cancelVotingOnTimeout(next);
+      setMatchState(resolved);
+      playSound('voteClose');
+      navigate(GamePhase.MAFIA_VOTE_RESULT);
+    },
+    [matchState, navigate]
+  );
+
   const continueAfterVoteResult = useCallback(() => {
     if (!matchState) return;
     const next = advanceAfterVoteResult(matchState);
@@ -200,13 +274,19 @@ export function useMafiaMatch({ navigate }: UseMafiaMatchOptions) {
   }, [matchState, navigate]);
 
   const resumeSavedMatch = useCallback(() => {
-    if (!savedSavedSession) return;
-    setMatchState(savedSavedSession);
-    navigate(phaseFromMafiaState(savedSavedSession));
-  }, [savedSavedSession, navigate]);
+    const fresh = loadActiveMafiaMatch();
+    if (!fresh) {
+      setSavedSavedSession(null);
+      return;
+    }
+    setSavedSavedSession(fresh);
+    setMatchState(fresh);
+    navigate(phaseFromMafiaState(fresh));
+  }, [navigate]);
 
   const resetMafiaMatch = useCallback(() => {
     clearActiveMafiaMatch();
+    setSavedSavedSession(null);
     setMatchState(null);
     setLatestCaseFile(null);
   }, []);
@@ -234,7 +314,10 @@ export function useMafiaMatch({ navigate }: UseMafiaMatchOptions) {
     continueFromDawn,
     toggleDiscussionNomination,
     proceedToDefenseOrVoting,
+    advanceDefense,
     completeSecretVoting,
+    completeVotingWithTimeoutAbstentions,
+    cancelTimedOutVoting,
     continueAfterVoteResult,
     resumeSavedMatch,
     resetMafiaMatch,

@@ -47,6 +47,9 @@ export const MafiaSettingsScreen: React.FC<MafiaSettingsScreenProps> = ({
   const [discussionDurationSeconds, setDiscussionDurationSeconds] = useState<number>(
     defaults.discussionDurationSeconds
   );
+  const [defenseDurationSeconds, setDefenseDurationSeconds] = useState<number>(
+    defaults.defenseDurationSeconds
+  );
   const [votingDurationSeconds, setVotingDurationSeconds] = useState<number>(
     defaults.votingDurationSeconds
   );
@@ -88,6 +91,7 @@ export const MafiaSettingsScreen: React.FC<MafiaSettingsScreenProps> = ({
       allowed: 'مسموح',
       blocked: 'ممنوع (قياسي)',
       discussionTimer: 'مدة النقاش الصباحي',
+      defenseTimer: 'مدة دفاع المرشح',
       votingTimer: 'مدة التصويت السري',
       nominationDefense: 'الترشيح والدفاع قبل التصويت',
       revealOnExit: 'كشف الدور عند خروج اللاعب',
@@ -117,6 +121,7 @@ export const MafiaSettingsScreen: React.FC<MafiaSettingsScreenProps> = ({
       allowed: 'Autorisé',
       blocked: 'Interdit (Standard)',
       discussionTimer: 'Durée du débat',
+      defenseTimer: 'Durée par défense',
       votingTimer: 'Durée du vote',
       nominationDefense: 'Nomination & défense avant vote',
       revealOnExit: 'Révéler le rôle à la sortie',
@@ -146,6 +151,7 @@ export const MafiaSettingsScreen: React.FC<MafiaSettingsScreenProps> = ({
       allowed: 'Allowed',
       blocked: 'Blocked (Standard)',
       discussionTimer: 'Discussion Duration',
+      defenseTimer: 'Defense Turn Duration',
       votingTimer: 'Voting Duration',
       nominationDefense: 'Nomination & Defense Phase',
       revealOnExit: 'Reveal role upon exit',
@@ -170,6 +176,7 @@ export const MafiaSettingsScreen: React.FC<MafiaSettingsScreenProps> = ({
       enableMafiaBoss,
       doctorAllowConsecutiveProtection: doctorAllowConsecutive,
       discussionDurationSeconds,
+      defenseDurationSeconds,
       votingDurationSeconds,
       enableNominationDefense,
       revealRoleOnExit,
@@ -410,6 +417,31 @@ export const MafiaSettingsScreen: React.FC<MafiaSettingsScreenProps> = ({
                   </div>
                 </div>
               </div>
+
+              {enableNominationDefense && (
+                <div>
+                  <label className="text-xs font-bold text-text-main mb-2 flex items-center gap-1.5">
+                    <Scale size={14} className="text-primary-text" />
+                    <span>{c.defenseTimer}</span>
+                  </label>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {[30, 45, 60].map((sec) => (
+                      <InteractiveCard
+                        key={sec}
+                        selected={defenseDurationSeconds === sec}
+                        accent="gold"
+                        onClick={() => {
+                          playSound('click');
+                          setDefenseDurationSeconds(sec);
+                        }}
+                        className="py-2 text-xs font-mono-code font-bold tabular-nums"
+                      >
+                        {sec}s
+                      </InteractiveCard>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               {/* Tie Resolution */}
               <div className="pt-3 border-t border-border">

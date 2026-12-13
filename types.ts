@@ -31,6 +31,7 @@ export enum GamePhase {
   MAFIA_NIGHT = 'MAFIA_NIGHT',
   MAFIA_DAWN = 'MAFIA_DAWN',
   MAFIA_DISCUSSION = 'MAFIA_DISCUSSION',
+  MAFIA_DEFENSE = 'MAFIA_DEFENSE',
   MAFIA_VOTING = 'MAFIA_VOTING',
   MAFIA_VOTE_RESULT = 'MAFIA_VOTE_RESULT',
   MAFIA_RESULT = 'MAFIA_RESULT'
@@ -108,12 +109,20 @@ export interface GameWordResponse {
 
 export type CaseFileMode = 'local' | 'online';
 export type CaseFileVoteMode = 'group' | 'secret' | 'online_secret';
-export type CaseFileWinFaction = 'citizens' | 'undercover_solo' | 'mrwhite_solo' | 'both';
+export type CaseFileWinFaction =
+  | 'citizens'
+  | 'undercover_solo'
+  | 'mrwhite_solo'
+  | 'both'
+  | 'city_faction'
+  | 'mafia_syndicate';
 export type CaseFileWinReason =
   | 'impostor_guessed'
   | 'citizens_wrong_vote'
   | 'impostor_caught'
-  | 'fool_won';
+  | 'fool_won'
+  | 'all_mafia_eliminated'
+  | 'mafia_parity_reached';
 
 export type CaseFileAwardId =
   | 'MASTER_DETECTIVE'

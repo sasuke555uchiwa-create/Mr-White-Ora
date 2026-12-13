@@ -113,9 +113,15 @@ export const MafiaResultScreen: React.FC<MafiaResultScreenProps> = ({
     },
   }[langKey];
 
+  const lastRemovalEvent = [...match.publicEvents]
+    .reverse()
+    .find((ev) => ev.type === 'night_removal' || ev.type === 'vote_removal');
+
   const decidingNote =
-    match.winReason === 'mafia_parity_reached' && copy.finalIncidentNight
-      ? copy.finalIncidentNight
+    lastRemovalEvent?.type === 'vote_removal'
+      ? copy.finalIncidentVote || copy.finalIncidentNight
+      : lastRemovalEvent?.type === 'night_removal'
+      ? copy.finalIncidentNight || copy.finalIncidentVote
       : copy.finalIncidentVote || copy.finalIncidentNight;
 
   return (

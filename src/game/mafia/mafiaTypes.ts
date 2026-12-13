@@ -23,6 +23,7 @@ export interface MafiaSettings {
   enableMafiaBoss: boolean;
   doctorAllowConsecutiveProtection: boolean;
   discussionDurationSeconds: number;
+  defenseDurationSeconds: number;
   votingDurationSeconds: number;
   enableNominationDefense: boolean;
   revealRoleOnExit: boolean;
@@ -104,13 +105,21 @@ export interface MafiaVoteTallyItem {
 export interface MafiaVoteRoundRecord {
   dayNumber: number;
   isRevote: boolean;
+  timedOut?: boolean;
+  candidateRestriction?: 'open' | 'nominated' | 'revote';
+  eligibleCandidateIds?: string[];
   votesByVoterId: Record<string, string>; // targetId or 'ABSTAIN'
   tally: MafiaVoteTallyItem[];
   abstainCount: number;
   eliminatedPlayerId: string | null;
   eliminatedPlayerName: string | null;
   eliminatedPlayerRole: MafiaRoleId | null;
-  outcome: 'eliminated' | 'tie_revote' | 'tie_no_elimination' | 'all_abstain';
+  outcome:
+    | 'eliminated'
+    | 'tie_revote'
+    | 'tie_no_elimination'
+    | 'all_abstain'
+    | 'timeout_no_elimination';
 }
 
 export interface MafiaPublicEvent {
@@ -125,6 +134,7 @@ export interface MafiaPublicEvent {
     | 'vote_removal'
     | 'tie_revote'
     | 'tie_no_removal'
+    | 'vote_timeout_none'
     | 'victory';
   subjectName?: string | null;
   roleRevealed?: MafiaRoleId | null;
@@ -139,6 +149,7 @@ export interface MafiaCaseFileAward {
 }
 
 export interface MafiaCaseFileSummary {
+  schemaVersion?: number;
   winningFaction: MafiaFaction;
   winReason: MafiaWinReason;
   daysCount: number;
@@ -154,10 +165,12 @@ export interface MafiaCaseFileSummary {
 }
 
 export interface MafiaMatchState {
+  schemaVersion?: number;
   matchId: string;
   startedAtMs: number;
   endedAtMs: number | null;
   phase: MafiaPhase;
+  roleRevealCompleted?: boolean;
   dayNumber: number;
   nightNumber: number;
   settings: MafiaSettings;
@@ -167,6 +180,9 @@ export interface MafiaMatchState {
   latestDawnReport: MafiaDawnReport | null;
   nightAuditLog: MafiaNightAuditEntry[];
   nominatedPlayerIds: string[];
+  defenseQueueIds: string[];
+  defenseCurrentIndex: number;
+  defenseSkippedIds: string[];
   revoteCandidateIds: string[] | null;
   isRevote: boolean;
   pendingVotes: Record<string, string>;

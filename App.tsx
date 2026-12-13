@@ -48,6 +48,7 @@ import { MafiaRoleRevealScreen } from './components/mafia/MafiaRoleRevealScreen'
 import { MafiaNightScreen } from './components/mafia/MafiaNightScreen';
 import { MafiaDawnScreen } from './components/mafia/MafiaDawnScreen';
 import { MafiaDiscussionScreen } from './components/mafia/MafiaDiscussionScreen';
+import { MafiaDefenseScreen } from './components/mafia/MafiaDefenseScreen';
 import { MafiaVotingScreen } from './components/mafia/MafiaVotingScreen';
 import { MafiaVoteResultScreen } from './components/mafia/MafiaVoteResultScreen';
 import { MafiaResultScreen } from './components/mafia/MafiaResultScreen';
@@ -65,6 +66,7 @@ const ACTIVE_GAME_PHASES = [
   GamePhase.MAFIA_NIGHT,
   GamePhase.MAFIA_DAWN,
   GamePhase.MAFIA_DISCUSSION,
+  GamePhase.MAFIA_DEFENSE,
   GamePhase.MAFIA_VOTING,
   GamePhase.MAFIA_VOTE_RESULT,
 ];
@@ -129,7 +131,8 @@ function AppContent() {
       phase === GamePhase.PLAYING ||
       phase === GamePhase.DISCUSSION ||
       phase === GamePhase.MAFIA_DAWN ||
-      phase === GamePhase.MAFIA_DISCUSSION
+      phase === GamePhase.MAFIA_DISCUSSION ||
+      phase === GamePhase.MAFIA_DEFENSE
     ) {
       return 'bg-game-accent';
     }
@@ -825,6 +828,23 @@ function AppContent() {
             </motion.div>
           )}
 
+          {phase === GamePhase.MAFIA_DEFENSE && mafia.matchState && (
+            <motion.div
+              key="mafia_defense"
+              initial="initial"
+              animate="animate"
+              exit="exit"
+              variants={pageVariants}
+              transition={pageTransition}
+              className="w-full h-full"
+            >
+              <MafiaDefenseScreen
+                match={mafia.matchState}
+                onAdvanceDefense={mafia.advanceDefense}
+              />
+            </motion.div>
+          )}
+
           {phase === GamePhase.MAFIA_VOTING && mafia.matchState && (
             <motion.div
               key="mafia_voting"
@@ -839,6 +859,8 @@ function AppContent() {
                 key={`vote-${mafia.matchState.dayNumber}-${mafia.matchState.isRevote ? 'revote' : 'primary'}`}
                 match={mafia.matchState}
                 onVotingComplete={mafia.completeSecretVoting}
+                onVotingTimeoutAbstain={mafia.completeVotingWithTimeoutAbstentions}
+                onCancelTimedOutVoting={mafia.cancelTimedOutVoting}
               />
             </motion.div>
           )}

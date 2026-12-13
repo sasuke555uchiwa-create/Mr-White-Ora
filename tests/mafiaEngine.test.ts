@@ -291,6 +291,7 @@ describe('Mafia: Shadow City Engine & Case File Suite', () => {
     // Simulate 2 Mafia vs 3 City entering Night 1 -> Mafia eliminates 1 City -> 2 vs 2 parity -> Mafia wins immediately!
     const firstCity = match.players.find((p) => p.faction === 'city')!;
     const mafiaActor = match.players.find((p) => p.faction === 'mafia')!;
+    const detectiveActor = match.players.find((p) => p.role === 'detective')!;
     match = {
       ...match,
       phase: 'night',
@@ -301,8 +302,15 @@ describe('Mafia: Shadow City Engine & Case File Suite', () => {
       ),
     };
 
-    const nextCity = match.players.find((p) => p.faction === 'city' && p.id !== firstCity.id)!;
+    const nextCity = match.players.find(
+      (p) => p.faction === 'city' && p.id !== firstCity.id && p.id !== detectiveActor.id
+    )!;
+    // Also verify Detective must act if alive & enabled before resolving night
     match = submitMafiaNightKill(match, mafiaActor.id, nextCity.id);
+    if (detectiveActor.id !== firstCity.id) {
+      expect(() => resolveMafiaNight(match, 999999)).toThrow('INCOMPLETE_NIGHT_ACTIONS');
+      match = submitDetectiveInvestigation(match, detectiveActor.id, mafiaActor.id).state;
+    }
     match = resolveMafiaNight(match, 999999);
 
     expect(checkMafiaVictory(match.players)).toEqual({
@@ -311,5 +319,345 @@ describe('Mafia: Shadow City Engine & Case File Suite', () => {
     });
     expect(match.phase).toBe('ended');
     expect(match.winner).toBe('mafia');
+    expect(match.winReason).toBe('mafia_parity_reached');
+  });
+
+  it('enforces candidate-only voting after nomination defense and skips defense cleanly for open voting when no one is nominated or feature is disabled', async () => {
+    const engine = await import('../src/game/mafia/mafiaEngine');
+    let match = createMafiaMatch({
+      players: makeRoster(6),
+      settings: {
+        ...getDefaultMafiaSettings(6),
+        enableNominationDefense: true,
+        allowAbstention: true,
+      },
+      rng: () => 0.4,
+    });
+
+    match = completeOpeningNight(match);
+    match = advanceFromDawn(match);
+
+    const nom1 = match.players[0];
+    const nom2 = match.players[1];
+    const nonNominated = match.players[2];
+
+    match = toggleNomination(match, nom1.id);
+    match = toggleNomination(match, nom2.id);
+
+    // Enters defense first
+    match = startNominationDefenseOrVoting(match);
+    expect(match.phase).toBe('defense');
+    expect(match.defenseQueueIds).toEqual([nom1.id, nom2.id]);
+    expect(engine.getCurrentDefenseSpeaker(match)?.id).toBe(nom1.id);
+
+    // Advance turn 1 -> speaker 2
+    match = engine.advanceDefenseTurn(match, { skipped: false });
+    expect(match.phase).toBe('defense');
+    expect(engine.getCurrentDefenseSpeaker(match)?.id).toBe(nom2.id);
+
+    // Skip speaker 2 -> transitions to voting restricted to [nom1, nom2]
+    match = engine.advanceDefenseTurn(match, { skipped: true });
+    expect(match.phase).toBe('voting');
+    expect(match.defenseSkippedIds).toEqual([nom2.id]);
+    expect(engine.getVoteRestrictionMode(match)).toBe('nominated');
+    expect(engine.getEligibleVoteCandidates(match).map((c) => c.id)).toEqual([nom1.id, nom2.id]);
+
+    // Non-nominated target is strictly rejected
+    expect(() => submitMafiaVote(match, match.players[3].id, nonNominated.id)).toThrow(
+      'NOMINATION_TARGET_RESTRICTED'
+    );
+    expect(() =>
+      resolveMafiaVoting({
+        ...match,
+        pendingVotes: {
+          [match.players[0].id]: nom2.id,
+          [match.players[1].id]: nom1.id,
+          [match.players[2].id]: nom1.id,
+          [match.players[3].id]: nonNominated.id,
+          [match.players[4].id]: 'ABSTAIN',
+          [match.players[5].id]: 'ABSTAIN',
+        },
+      })
+    ).toThrow('Invalid or restricted ballot target entry');
+
+    // Open voting when no players are nominated
+    let openMatch = createMafiaMatch({
+      players: makeRoster(6),
+      settings: { ...getDefaultMafiaSettings(6), enableNominationDefense: true },
+      rng: () => 0.4,
+    });
+    openMatch = completeOpeningNight(openMatch);
+    openMatch = advanceFromDawn(openMatch);
+    openMatch = startNominationDefenseOrVoting(openMatch);
+    expect(openMatch.phase).toBe('voting');
+    expect(engine.getVoteRestrictionMode(openMatch)).toBe('open');
+    expect(engine.getEligibleVoteCandidates(openMatch)).toHaveLength(6);
+
+    // Disabled nominations reject toggleNomination and go straight to open voting
+    let noNomMatch = createMafiaMatch({
+      players: makeRoster(6),
+      settings: { ...getDefaultMafiaSettings(6), enableNominationDefense: false },
+      rng: () => 0.4,
+    });
+    noNomMatch = completeOpeningNight(noNomMatch);
+    noNomMatch = advanceFromDawn(noNomMatch);
+    expect(() => toggleNomination(noNomMatch, noNomMatch.players[0].id)).toThrow(
+      'Nomination & Defense is disabled in match settings.'
+    );
+    noNomMatch = startNominationDefenseOrVoting(noNomMatch);
+    expect(noNomMatch.phase).toBe('voting');
+    expect(engine.getVoteRestrictionMode(noNomMatch)).toBe('open');
+  });
+
+  it('rejects partial/tampered ballots, self-votes, dead voters/targets, and handles sole-nominee & abstention timeout policies', async () => {
+    const engine = await import('../src/game/mafia/mafiaEngine');
+    let match = createMafiaMatch({
+      players: makeRoster(6),
+      settings: {
+        ...getDefaultMafiaSettings(6),
+        mafiaCount: 1,
+        enableNominationDefense: true,
+        allowAbstention: false,
+      },
+      rng: () => 0.25,
+    });
+
+    match = completeOpeningNight(match);
+    match = advanceFromDawn(match);
+
+    // Simulate player 5 eliminated earlier
+    const deadPlayer = match.players[5];
+    match = {
+      ...match,
+      players: match.players.map((p) => (p.id === deadPlayer.id ? { ...p, isAlive: false } : p)),
+    };
+
+    // Sole nominee with abstention disabled: nominee cannot self-vote or abstain, so getEligibleVoters excludes sole nominee to avoid deadlock
+    const soleNominee = match.players[0];
+    match = toggleNomination(match, soleNominee.id);
+    match = startNominationDefenseOrVoting(match);
+    match = engine.advanceDefenseTurn(match);
+    expect(match.phase).toBe('voting');
+
+    const eligibleVoters = engine.getEligibleVoters(match);
+    expect(eligibleVoters.map((v) => v.id)).not.toContain(soleNominee.id);
+    expect(eligibleVoters).toHaveLength(4);
+
+    // Partial ballot strictly rejected
+    const partial = submitMafiaVote(match, match.players[1].id, soleNominee.id);
+    expect(() => resolveMafiaVoting(partial)).toThrow('INCOMPLETE_BALLOT');
+
+    // Self-vote, dead voter, dead target, abstain when disabled all strictly rejected
+    expect(() => submitMafiaVote(match, soleNominee.id, soleNominee.id)).toThrow();
+    expect(() => submitMafiaVote(match, deadPlayer.id, soleNominee.id)).toThrow('VOTER_NOT_ELIGIBLE');
+    expect(() => submitMafiaVote(match, match.players[1].id, deadPlayer.id)).toThrow('TARGET_NOT_ALIVE');
+    expect(() => submitMafiaVote(match, match.players[1].id, 'ABSTAIN')).toThrow('ABSTENTION_DISABLED');
+
+    // Abstention timeout helper rejected when allowAbstention is false
+    expect(() => engine.applyVotingTimeoutAbstentions(partial)).toThrow('ABSTENTION_DISABLED');
+
+    // Cancel voting on timeout preserves partial counts without elimination and continues cleanly to Night 1
+    const cancelled = engine.cancelVotingOnTimeout(partial);
+    expect(cancelled.phase).toBe('vote_result');
+    expect(cancelled.latestVoteRecord?.outcome).toBe('timeout_no_elimination');
+    expect(cancelled.latestVoteRecord?.timedOut).toBe(true);
+    expect(cancelled.latestVoteRecord?.eliminatedPlayerId).toBeNull();
+    expect(cancelled.publicEvents.some((e) => e.type === 'vote_timeout_none')).toBe(true);
+
+    const nextNight = advanceAfterVoteResult(cancelled);
+    expect(nextNight.phase).toBe('night');
+    expect(nextNight.nightNumber).toBe(1);
+
+    // When allowAbstention is true, missing voters auto-abstain cleanly on timeout
+    let abstMatch = createMafiaMatch({
+      players: makeRoster(6),
+      settings: { ...getDefaultMafiaSettings(6), allowAbstention: true },
+      rng: () => 0.25,
+    });
+    abstMatch = completeOpeningNight(abstMatch);
+    abstMatch = advanceFromDawn(abstMatch);
+    abstMatch = startNominationDefenseOrVoting(abstMatch);
+    abstMatch = submitMafiaVote(abstMatch, abstMatch.players[0].id, abstMatch.players[1].id);
+    abstMatch = engine.applyVotingTimeoutAbstentions(abstMatch);
+    expect(Object.keys(abstMatch.pendingVotes)).toHaveLength(6);
+    expect(abstMatch.pendingVotes[abstMatch.players[5].id]).toBe('ABSTAIN');
+    const resolvedTimedOut = resolveMafiaVoting(abstMatch, 50000, { timedOut: true });
+    expect(resolvedTimedOut.latestVoteRecord?.timedOut).toBe(true);
+    expect(resolvedTimedOut.latestVoteRecord?.eliminatedPlayerId).toBe(abstMatch.players[1].id);
+  });
+
+  it('rejects incomplete night actions, dead-role actions, and leaks zero Detective info into dawn/public events', () => {
+    let match = createMafiaMatch({
+      players: makeRoster(8),
+      settings: {
+        mafiaCount: 2,
+        enableDetective: true,
+        enableDoctor: true,
+        enableMafiaBoss: true,
+      },
+      rng: () => 0.35,
+    });
+
+    const mafia = match.players.find((p) => p.role === 'mafia')!;
+    const doctor = match.players.find((p) => p.role === 'doctor')!;
+    const detective = match.players.find((p) => p.role === 'detective')!;
+    const citizen = match.players.find((p) => p.role === 'citizen')!;
+
+    match = completeOpeningNight(match);
+    match = advanceFromDawn(match);
+    match = startNominationDefenseOrVoting(match);
+    match.players.forEach((p) => {
+      match = submitMafiaVote(match, p.id, 'ABSTAIN');
+    });
+    match = resolveMafiaVoting(match);
+    match = advanceAfterVoteResult(match);
+
+    // Missing all night actions -> INCOMPLETE_NIGHT_ACTIONS
+    expect(() => resolveMafiaNight(match)).toThrow('INCOMPLETE_NIGHT_ACTIONS');
+
+    // Only Mafia acted (Doctor + Detective missing) -> INCOMPLETE_NIGHT_ACTIONS
+    const step1 = submitMafiaNightKill(match, mafia.id, citizen.id);
+    expect(() => resolveMafiaNight(step1)).toThrow('INCOMPLETE_NIGHT_ACTIONS');
+
+    // Mafia + Doctor acted (Detective missing) -> INCOMPLETE_NIGHT_ACTIONS
+    const step2 = submitDoctorProtection(step1, doctor.id, doctor.id);
+    expect(() => resolveMafiaNight(step2)).toThrow('INCOMPLETE_NIGHT_ACTIONS');
+
+    // All three acted -> succeeds cleanly, and public Dawn report / events contain ZERO Detective info
+    const scanOut = submitDetectiveInvestigation(step2, detective.id, mafia.id);
+    expect(scanOut.result).toBe('mafia');
+    const dawnState = resolveMafiaNight(scanOut.state);
+    expect(dawnState.phase).toBe('dawn');
+    expect(JSON.stringify(dawnState.latestDawnReport)).not.toContain('detective');
+    expect(
+      dawnState.publicEvents.every(
+        (ev) => !JSON.stringify(ev).toLowerCase().includes('detective')
+      )
+    ).toBe(true);
+
+    // Dead Doctor / dead Detective / dead Mafia are absent from active night steps & throw if called
+    const deadRolesNight: typeof dawnState = {
+      ...dawnState,
+      phase: 'night',
+      nightNumber: 2,
+      currentNight: {
+        nightNumber: 2,
+        isOpeningNight: false,
+        mafiaTargetId: null,
+        mafiaConfirmedById: null,
+        doctorTargetId: null,
+        doctorConfirmed: false,
+        detectiveTargetId: null,
+        detectiveResult: null,
+        detectiveConfirmed: false,
+      },
+      players: dawnState.players.map((p) =>
+        p.id === doctor.id || p.id === detective.id ? { ...p, isAlive: false } : p
+      ),
+    };
+    expect(getActiveNightSteps(deadRolesNight)).toEqual(['mafia']);
+    expect(() => submitDoctorProtection(deadRolesNight, doctor.id, citizen.id)).toThrow(
+      'Only the living Doctor may protect a player.'
+    );
+    expect(() => submitDetectiveInvestigation(deadRolesNight, detective.id, mafia.id)).toThrow(
+      'Only the living Detective may investigate.'
+    );
+    const deadMafiaNight = {
+      ...deadRolesNight,
+      players: deadRolesNight.players.map((p) => (p.id === mafia.id ? { ...p, isAlive: false } : p)),
+    };
+    expect(() => submitMafiaNightKill(deadMafiaNight, mafia.id, citizen.id)).toThrow(
+      'Only a living Mafia player may select a night target.'
+    );
+  });
+
+  it('produces accurate Mafia Case Files (zero invented XP/points, no victory misclassified as elimination, abstain-safe accuracy) & validates saved match migration/expiry', async () => {
+    const storage = await import('../src/game/mafia/mafiaStorage');
+    let match = createMafiaMatch({
+      players: makeRoster(6),
+      settings: {
+        mafiaCount: 1,
+        enableDetective: false,
+        enableDoctor: false,
+        allowAbstention: true,
+      },
+      rng: () => 0.15,
+    });
+
+    const mafiaPlayer = match.players.find((p) => p.faction === 'mafia')!;
+    const cityPlayers = match.players.filter((p) => p.faction === 'city');
+
+    // Day 1: 4 city players vote mafia out, 1 city player abstains, mafia votes city[0]
+    match = completeOpeningNight(match);
+    match = advanceFromDawn(match);
+    match = startNominationDefenseOrVoting(match);
+    cityPlayers.forEach((voter, idx) => {
+      match = submitMafiaVote(match, voter.id, idx === 0 ? 'ABSTAIN' : mafiaPlayer.id);
+    });
+    match = submitMafiaVote(match, mafiaPlayer.id, cityPlayers[1].id);
+    match = resolveMafiaVoting(match, 250000);
+
+    expect(match.phase).toBe('ended');
+    const cf = buildMafiaCaseFile({ state: match, language: 'en' });
+
+    expect(cf.schemaVersion).toBe(2);
+    expect(cf.winningFaction).toBe('city_faction');
+    expect(cf.winReason).toBe('all_mafia_eliminated');
+
+    // Zero invented points or XP
+    cf.players.forEach((dp) => {
+      expect(dp.pointsEarned).toBe(0);
+      expect(dp.xpEarned).toBeUndefined();
+    });
+
+    // Abstaining-only player cast 1 ballot but 0 verifiable targeting ballots -> insufficient_data
+    const abstainerDossier = cf.players.find((dp) => dp.playerId === cityPlayers[0].id)!;
+    expect(abstainerDossier.totalVotesCast).toBe(1);
+    expect(abstainerDossier.voteAccuracyStatus).toBe('insufficient_data');
+    expect(abstainerDossier.voteAccuracyPct).toBeNull();
+
+    // Victory event MUST NOT be mapped to player_eliminated
+    const elimEvents = cf.specialEvents.filter((ev) => ev.type === 'player_eliminated');
+    expect(elimEvents).toHaveLength(1);
+    expect(elimEvents[0].targetName).toBe(mafiaPlayer.name);
+
+    // Storage migration/validation tests:
+    // 1. Legacy v1 payload migrates safely
+    const fresh = createMafiaMatch({
+      players: makeRoster(6),
+      settings: getDefaultMafiaSettings(6),
+      rng: () => 0.2,
+    });
+    const legacyV1 = { ...fresh } as Record<string, unknown>;
+    delete legacyV1.schemaVersion;
+    delete legacyV1.defenseQueueIds;
+    delete legacyV1.defenseCurrentIndex;
+    delete legacyV1.defenseSkippedIds;
+    delete legacyV1.roleRevealCompleted;
+
+    const migrated = storage.validateAndMigrateMafiaMatch(legacyV1);
+    expect(migrated).not.toBeNull();
+    expect(migrated?.defenseQueueIds).toEqual([]);
+    expect(migrated?.defenseCurrentIndex).toBe(0);
+    expect(migrated?.roleRevealCompleted).toBe(true);
+
+    // 2. Expired session (> 7 days) is rejected & cleared
+    localStorage.setItem(
+      'blacksite_mafia_active_match_v1',
+      JSON.stringify({ ...fresh, startedAtMs: Date.now() - 8 * 24 * 60 * 60 * 1000 })
+    );
+    expect(loadActiveMafiaMatch()).toBeNull();
+    expect(localStorage.getItem('blacksite_mafia_active_match_v1')).toBeNull();
+
+    // 3. Ended or corrupted payload is rejected & cleared
+    localStorage.setItem('blacksite_mafia_active_match_v1', '{broken-json');
+    expect(loadActiveMafiaMatch()).toBeNull();
+    expect(localStorage.getItem('blacksite_mafia_active_match_v1')).toBeNull();
+    localStorage.setItem(
+      'blacksite_mafia_active_match_v1',
+      JSON.stringify({ ...fresh, phase: 'ended', winner: 'city' })
+    );
+    expect(loadActiveMafiaMatch()).toBeNull();
+    expect(localStorage.getItem('blacksite_mafia_active_match_v1')).toBeNull();
   });
 });

@@ -230,6 +230,10 @@ export const CaseFileScreen: React.FC<CaseFileScreenProps> = ({
         return t('factionMrWhiteSolo');
       case 'both':
         return t('factionBothInfiltrators');
+      case 'city_faction':
+        return t('mafiaFactionCity');
+      case 'mafia_syndicate':
+        return t('mafiaFactionMafia');
     }
   })();
 
@@ -241,6 +245,10 @@ export const CaseFileScreen: React.FC<CaseFileScreenProps> = ({
         return t('winReasonCitizensWrongVote');
       case 'fool_won':
         return t('winReasonFoolWon');
+      case 'all_mafia_eliminated':
+        return t('mafiaWinReasonAllEliminated');
+      case 'mafia_parity_reached':
+        return t('mafiaWinReasonParity');
       default:
         return t('winReasonImpostorCaught');
     }
@@ -292,7 +300,11 @@ export const CaseFileScreen: React.FC<CaseFileScreenProps> = ({
         noVotes: 'لم تُجرَ جولات تصويت في هذه الجولة.',
         dayLabel: 'اليوم',
         revoteTag: 'إعادة تصويت',
+        timeoutTag: 'انتهى الوقت',
         abstains: 'امتناع',
+        voteAccuracy: 'دقة التصويت',
+        ballotsCast: 'أصوات مدلى بها',
+        timelineTitle: 'السجل الزمني العام للعملية',
         awardsTitle: 'أوسمة مدينة الظلال',
       },
       fr: {
@@ -317,7 +329,11 @@ export const CaseFileScreen: React.FC<CaseFileScreenProps> = ({
         noVotes: 'Aucun tour de vote enregistré.',
         dayLabel: 'Jour',
         revoteTag: 'Second tour',
+        timeoutTag: 'Temps écoulé',
         abstains: 'Abstentions',
+        voteAccuracy: 'Précision vote',
+        ballotsCast: 'Votes',
+        timelineTitle: 'Chronologie Publique de l’Opération',
         awardsTitle: 'Distinctions Shadow City',
       },
       en: {
@@ -342,7 +358,11 @@ export const CaseFileScreen: React.FC<CaseFileScreenProps> = ({
         noVotes: 'No daytime voting rounds took place.',
         dayLabel: 'Day',
         revoteTag: 'Revote',
+        timeoutTag: 'Timed Out',
         abstains: 'Abstains',
+        voteAccuracy: 'Targeting Accuracy',
+        ballotsCast: 'Ballots',
+        timelineTitle: 'Public Operations Timeline',
         awardsTitle: 'Shadow City Commendations',
       },
     }[langKey];
@@ -383,7 +403,7 @@ export const CaseFileScreen: React.FC<CaseFileScreenProps> = ({
             </TacticalButton>
 
             <div className="flex items-center gap-2">
-              <ClassifiedStamp tone="crimson">{mafiaCopy.modeBadge}</ClassifiedStamp>
+              <StatusIndicator tone="crimson">{mafiaCopy.modeBadge}</StatusIndicator>
               <ClassifiedStamp tone="gold">{resolvedFile.operationCode}</ClassifiedStamp>
             </div>
           </TacticalToolbar>
@@ -504,6 +524,17 @@ export const CaseFileScreen: React.FC<CaseFileScreenProps> = ({
                           : t('eliminatedLabel')}
                       </StatusIndicator>
                     </div>
+                    <div className="mt-2.5 pt-2 border-t border-border/60 flex items-center justify-between text-[11px] font-mono-code tabular-nums">
+                      <span className="text-text-muted">
+                        {mafiaCopy.ballotsCast}: {p.totalVotesCast}
+                      </span>
+                      <span className={p.voteAccuracyStatus === 'verified' ? 'text-cyan-text font-bold' : 'text-text-muted'}>
+                        {mafiaCopy.voteAccuracy}:{' '}
+                        {p.voteAccuracyStatus === 'verified' && p.voteAccuracyPct !== null
+                          ? `${p.voteAccuracyPct}%`
+                          : t('insufficientData')}
+                      </span>
+                    </div>
                   </PlayerIntelligenceCard>
                 );
               })}
@@ -585,6 +616,9 @@ export const CaseFileScreen: React.FC<CaseFileScreenProps> = ({
                         {vr.isRevote && (
                           <StatusIndicator tone="gold">{mafiaCopy.revoteTag}</StatusIndicator>
                         )}
+                        {vr.outcome === 'timeout_no_elimination' && (
+                          <StatusIndicator tone="crimson">{mafiaCopy.timeoutTag}</StatusIndicator>
+                        )}
                       </div>
                       <span className="font-mono-code text-text-muted tabular-nums">
                         {mafiaCopy.abstains}: {vr.abstainCount}
@@ -614,6 +648,85 @@ export const CaseFileScreen: React.FC<CaseFileScreenProps> = ({
               </div>
             )}
           </IntelligencePanel>
+
+          {/* 5B. PUBLIC OPERATIONS TIMELINE */}
+          {summary.publicEvents.length > 0 && (
+            <IntelligencePanel className="p-5 space-y-3">
+              <div className="flex items-center gap-2 text-xs font-bold text-primary-text">
+                <Clock size={14} />
+                <h2>{mafiaCopy.timelineTitle}</h2>
+              </div>
+              <div className="space-y-2 text-xs">
+                {summary.publicEvents.map((ev) => {
+                  const eventText = (() => {
+                    switch (ev.type) {
+                      case 'opening_coordination':
+                        return langKey === 'ar'
+                          ? 'الليلة الافتتاحية: تعارف فريق المافيا دون إخراج'
+                          : langKey === 'fr'
+                          ? 'Nuit 0 : Coordination initiale de la Mafia'
+                          : 'Opening Night: Syndicate coordinated silently (no removal)';
+                      case 'doctor_save':
+                        return langKey === 'ar'
+                          ? `الليلة ${ev.roundNumber}: أنقذ الطبيب هدف المافيا`
+                          : langKey === 'fr'
+                          ? `Nuit ${ev.roundNumber} : Le Médecin a sauvé la cible`
+                          : `Night ${ev.roundNumber}: Doctor protection blocked Mafia strike`;
+                      case 'peaceful_night':
+                        return langKey === 'ar'
+                          ? `الليلة ${ev.roundNumber}: ليلة هادئة دون إخراج`
+                          : langKey === 'fr'
+                          ? `Nuit ${ev.roundNumber} : Nuit calme sans élimination`
+                          : `Night ${ev.roundNumber}: Quiet night — no removal`;
+                      case 'night_removal':
+                        return langKey === 'ar'
+                          ? `الليلة ${ev.roundNumber}: إخراج ${ev.subjectName || ''}`
+                          : langKey === 'fr'
+                          ? `Nuit ${ev.roundNumber} : ${ev.subjectName || ''} retiré`
+                          : `Night ${ev.roundNumber}: ${ev.subjectName || ''} removed`;
+                      case 'vote_removal':
+                        return langKey === 'ar'
+                          ? `اليوم ${ev.roundNumber}: إخراج ${ev.subjectName || ''} بالتصويت`
+                          : langKey === 'fr'
+                          ? `Jour ${ev.roundNumber} : ${ev.subjectName || ''} retiré par vote`
+                          : `Day ${ev.roundNumber}: ${ev.subjectName || ''} removed by secret ballot`;
+                      case 'tie_revote':
+                        return langKey === 'ar'
+                          ? `اليوم ${ev.roundNumber}: تعادل — فتح جولة إعادة`
+                          : langKey === 'fr'
+                          ? `Jour ${ev.roundNumber} : Égalité — second tour ouvert`
+                          : `Day ${ev.roundNumber}: Tie vote — runoff ballot opened`;
+                      case 'tie_no_removal':
+                        return langKey === 'ar'
+                          ? `اليوم ${ev.roundNumber}: انتهى التصويت دون إخراج`
+                          : langKey === 'fr'
+                          ? `Jour ${ev.roundNumber} : Vote clos sans élimination`
+                          : `Day ${ev.roundNumber}: Ballot ended with no removal`;
+                      case 'vote_timeout_none':
+                        return langKey === 'ar'
+                          ? `اليوم ${ev.roundNumber}: انتهى وقت التصويت دون إخراج`
+                          : langKey === 'fr'
+                          ? `Jour ${ev.roundNumber} : Temps de vote écoulé sans élimination`
+                          : `Day ${ev.roundNumber}: Voting timed out with no removal`;
+                      case 'victory':
+                        return `${mafiaCopy.factionTitle}`;
+                    }
+                  })();
+                  return (
+                    <div
+                      key={ev.id}
+                      className="flex items-center justify-between gap-2 p-2.5 rounded-[8px] bg-bg-card border border-border"
+                    >
+                      <span className="font-semibold text-text-main">{eventText}</span>
+                      <ClassifiedStamp tone={ev.type === 'victory' ? 'gold' : 'cyan'}>
+                        R{ev.roundNumber}
+                      </ClassifiedStamp>
+                    </div>
+                  );
+                })}
+              </div>
+            </IntelligencePanel>
+          )}
 
           {/* 6. MAFIA AWARDS */}
           <ClassifiedDossierPanel className="p-5 space-y-4">

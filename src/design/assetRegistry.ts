@@ -176,6 +176,7 @@ export const SCREEN_BACKGROUND_MAP: Record<GamePhase, BlacksiteBackgroundKey> = 
   [GamePhase.MAFIA_NIGHT]: 'voting',
   [GamePhase.MAFIA_DAWN]: 'briefing',
   [GamePhase.MAFIA_DISCUSSION]: 'discussion',
+  [GamePhase.MAFIA_DEFENSE]: 'discussion',
   [GamePhase.MAFIA_VOTING]: 'voting',
   [GamePhase.MAFIA_VOTE_RESULT]: 'voting',
   [GamePhase.MAFIA_RESULT]: 'results',

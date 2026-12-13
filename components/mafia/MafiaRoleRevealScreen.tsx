@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Eye, EyeOff, Lock, ShieldAlert, Smartphone, Users } from 'lucide-react';
-import { motion } from 'framer-motion';
+import { motion, useReducedMotion } from 'framer-motion';
 import { MafiaMatchState } from '../../src/game/mafia/mafiaTypes';
 import { getMafiaTeammatesForPlayer } from '../../src/game/mafia/mafiaEngine';
 import { getMafiaRoleLabel, getMafiaRoleMeta } from '../../src/game/mafia/mafiaCatalog';
@@ -12,7 +12,6 @@ import {
   BottomActionBar,
   ClassifiedDossierPanel,
   ClassifiedStamp,
-  DossierHeaderBand,
   IntelligencePanel,
   OperationPhaseBadge,
   StatusIndicator,
@@ -31,6 +30,7 @@ export const MafiaRoleRevealScreen: React.FC<MafiaRoleRevealScreenProps> = ({
   const [playerIndex, setPlayerIndex] = useState(0);
   const [handoffConfirmed, setHandoffConfirmed] = useState(false);
   const [isRevealed, setIsRevealed] = useState(false);
+  const prefersReducedMotion = useReducedMotion();
 
   const lang = getSettings().language || 'ar';
   const isRTL = ['ar', 'sa'].includes(lang);
@@ -102,7 +102,9 @@ export const MafiaRoleRevealScreen: React.FC<MafiaRoleRevealScreenProps> = ({
         <div className="flex items-center justify-between mb-3">
           <OperationPhaseBadge phase="briefing" lang={lang} />
           <StatusIndicator tone="gold" icon={<Users size={12} />}>
-            <span className="tabular-nums">{c.progress}</span>
+            <span dir="ltr" className="tabular-nums">
+              {c.progress}
+            </span>
           </StatusIndicator>
         </div>
 
@@ -161,9 +163,9 @@ export const MafiaRoleRevealScreen: React.FC<MafiaRoleRevealScreenProps> = ({
           </ClassifiedDossierPanel>
         ) : (
           <motion.div
-            initial={{ opacity: 0, scale: 0.97 }}
+            initial={prefersReducedMotion ? false : { opacity: 0, scale: 0.98 }}
             animate={{ opacity: 1, scale: 1 }}
-            transition={{ duration: 0.2 }}
+            transition={{ duration: prefersReducedMotion ? 0 : 0.16 }}
             className="flex flex-col flex-1"
           >
             <ClassifiedDossierPanel className="p-5 sm:p-6 space-y-4 border-[#B49A62]/55 text-center my-auto">
@@ -233,13 +235,6 @@ export const MafiaRoleRevealScreen: React.FC<MafiaRoleRevealScreenProps> = ({
           </motion.div>
         )}
 
-        {/* Hidden summary header spacer for alignment */}
-        {!handoffConfirmed && (
-          <DossierHeaderBand
-            className="hidden"
-            title=""
-          />
-        )}
       </div>
     </div>
   );

@@ -17,6 +17,7 @@ import {
 
 export const MAFIA_MIN_PLAYERS = 6;
 export const MAFIA_MAX_PLAYERS = 14;
+export const MAFIA_MATCH_SCHEMA_VERSION = 2;
 
 export function getDefaultMafiaSettings(playerCount: number): MafiaSettings {
   const recommendedMafia = playerCount >= 11 ? 3 : playerCount >= 8 ? 2 : 1;
@@ -27,6 +28,7 @@ export function getDefaultMafiaSettings(playerCount: number): MafiaSettings {
     enableMafiaBoss: false,
     doctorAllowConsecutiveProtection: false,
     discussionDurationSeconds: 120,
+    defenseDurationSeconds: 45,
     votingDurationSeconds: 60,
     enableNominationDefense: true,
     revealRoleOnExit: true,
@@ -65,7 +67,9 @@ export function getRecommendedMafiaPreset(
   > = {}
 ): MafiaRolePreset {
   const countCheck = validateMafiaPlayerCount(playerCount);
-  const base = getDefaultMafiaSettings(Math.max(MAFIA_MIN_PLAYERS, Math.min(MAFIA_MAX_PLAYERS, playerCount)));
+  const base = getDefaultMafiaSettings(
+    Math.max(MAFIA_MIN_PLAYERS, Math.min(MAFIA_MAX_PLAYERS, playerCount))
+  );
   const enableDetective = overrides.enableDetective ?? base.enableDetective;
   const enableDoctor = overrides.enableDoctor ?? base.enableDoctor;
   const enableMafiaBoss = overrides.enableMafiaBoss ?? base.enableMafiaBoss;
@@ -95,11 +99,7 @@ export function getRecommendedMafiaPreset(
   }
 
   const requestedCityCount = playerCount - requestedMafia;
-  if (
-    requestedMafia < 1 ||
-    requestedMafia >= requestedCityCount ||
-    mafiaCount >= cityCount
-  ) {
+  if (requestedMafia < 1 || requestedMafia >= requestedCityCount || mafiaCount >= cityCount) {
     return {
       playerCount,
       mafiaCount,
@@ -226,10 +226,12 @@ export function createMafiaMatch(params: {
   const startedAtMs = params.startedAtMs ?? Date.now();
 
   return {
+    schemaVersion: MAFIA_MATCH_SCHEMA_VERSION,
     matchId: params.matchId || `mafia-${startedAtMs}`,
     startedAtMs,
     endedAtMs: null,
     phase: 'opening_night',
+    roleRevealCompleted: false,
     dayNumber: 0,
     nightNumber: 0,
     settings: mergedSettings,
@@ -249,6 +251,9 @@ export function createMafiaMatch(params: {
     latestDawnReport: null,
     nightAuditLog: [],
     nominatedPlayerIds: [],
+    defenseQueueIds: [],
+    defenseCurrentIndex: 0,
+    defenseSkippedIds: [],
     revoteCandidateIds: null,
     isRevote: false,
     pendingVotes: {},
@@ -257,6 +262,13 @@ export function createMafiaMatch(params: {
     publicEvents: [],
     winner: null,
     winReason: null,
+  };
+}
+
+export function markMafiaRoleRevealCompleted(state: MafiaMatchState): MafiaMatchState {
+  return {
+    ...state,
+    roleRevealCompleted: true,
   };
 }
 
@@ -312,6 +324,7 @@ export function completeOpeningNight(state: MafiaMatchState): MafiaMatchState {
   return {
     ...state,
     phase: 'dawn',
+    roleRevealCompleted: true,
     latestDawnReport: dawnReport,
     publicEvents: [...state.publicEvents, event],
   };
@@ -435,6 +448,64 @@ export function clearConfidentialNightFeedback(state: MafiaMatchState): MafiaMat
   };
 }
 
+function validateRequiredNightActions(state: MafiaMatchState): void {
+  const activeSteps = getActiveNightSteps(state);
+  const {
+    mafiaTargetId,
+    mafiaConfirmedById,
+    doctorTargetId,
+    doctorConfirmed,
+    detectiveTargetId,
+    detectiveConfirmed,
+  } = state.currentNight;
+
+  if (activeSteps.includes('mafia')) {
+    const mafiaActor = mafiaConfirmedById
+      ? state.players.find((p) => p.id === mafiaConfirmedById)
+      : null;
+    const mafiaTarget = mafiaTargetId
+      ? state.players.find((p) => p.id === mafiaTargetId)
+      : null;
+    if (
+      !mafiaActor ||
+      !mafiaActor.isAlive ||
+      mafiaActor.faction !== 'mafia' ||
+      !mafiaTarget ||
+      !mafiaTarget.isAlive ||
+      mafiaTarget.faction === 'mafia'
+    ) {
+      throw new Error('INCOMPLETE_NIGHT_ACTIONS: Mafia night target selection is required.');
+    }
+  }
+
+  if (activeSteps.includes('doctor')) {
+    const livingDoctor = state.players.find((p) => p.isAlive && p.role === 'doctor');
+    if (!livingDoctor || !doctorConfirmed || !doctorTargetId) {
+      throw new Error('INCOMPLETE_NIGHT_ACTIONS: Living Doctor protection action is required.');
+    }
+    const check = canDoctorProtectTarget(state, doctorTargetId);
+    if (!check.allowed) {
+      throw new Error(`INCOMPLETE_NIGHT_ACTIONS: ${check.reason || 'DOCTOR_PROTECTION_INVALID'}`);
+    }
+  }
+
+  if (activeSteps.includes('detective')) {
+    const livingDetective = state.players.find((p) => p.isAlive && p.role === 'detective');
+    const detectiveTarget = detectiveTargetId
+      ? state.players.find((p) => p.id === detectiveTargetId)
+      : null;
+    if (
+      !livingDetective ||
+      !detectiveConfirmed ||
+      !detectiveTarget ||
+      !detectiveTarget.isAlive ||
+      detectiveTarget.id === livingDetective.id
+    ) {
+      throw new Error('INCOMPLETE_NIGHT_ACTIONS: Living Detective investigation action is required.');
+    }
+  }
+}
+
 export function resolveMafiaNight(
   state: MafiaMatchState,
   nowMs: number = Date.now()
@@ -445,6 +516,8 @@ export function resolveMafiaNight(
   if (state.phase !== 'night') {
     throw new Error('resolveMafiaNight must be called during night phase.');
   }
+
+  validateRequiredNightActions(state);
 
   const { mafiaTargetId, doctorTargetId, detectiveTargetId } = state.currentNight;
   const mafiaTarget = mafiaTargetId ? state.players.find((p) => p.id === mafiaTargetId) : null;
@@ -555,6 +628,9 @@ export function advanceFromDawn(state: MafiaMatchState): MafiaMatchState {
     phase: 'discussion',
     dayNumber: state.dayNumber + 1,
     nominatedPlayerIds: [],
+    defenseQueueIds: [],
+    defenseCurrentIndex: 0,
+    defenseSkippedIds: [],
     revoteCandidateIds: null,
     isRevote: false,
     pendingVotes: {},
@@ -563,8 +639,11 @@ export function advanceFromDawn(state: MafiaMatchState): MafiaMatchState {
 }
 
 export function toggleNomination(state: MafiaMatchState, targetId: string): MafiaMatchState {
-  if (state.phase !== 'discussion' && state.phase !== 'defense') {
-    throw new Error('Nominations are only open during discussion.');
+  if (state.phase !== 'discussion') {
+    throw new Error('Nominations can only be toggled during discussion phase.');
+  }
+  if (!state.settings.enableNominationDefense) {
+    throw new Error('Nomination & Defense is disabled in match settings.');
   }
   const target = state.players.find((p) => p.id === targetId);
   if (!target || !target.isAlive) {
@@ -580,27 +659,221 @@ export function toggleNomination(state: MafiaMatchState, targetId: string): Mafi
   };
 }
 
+function getLivingNomineeIds(state: MafiaMatchState, rawIds: readonly string[]): string[] {
+  const livingSet = new Set(state.players.filter((p) => p.isAlive).map((p) => p.id));
+  const seen = new Set<string>();
+  const result: string[] = [];
+  rawIds.forEach((id) => {
+    if (livingSet.has(id) && !seen.has(id)) {
+      seen.add(id);
+      result.push(id);
+    }
+  });
+  return result;
+}
+
 export function startNominationDefenseOrVoting(state: MafiaMatchState): MafiaMatchState {
   if (state.phase !== 'discussion' && state.phase !== 'defense') {
     throw new Error('Can only transition to defense or voting from discussion/defense.');
   }
-  if (
-    state.phase === 'discussion' &&
-    state.settings.enableNominationDefense &&
-    state.nominatedPlayerIds.length > 0
-  ) {
+
+  if (state.phase === 'defense') {
+    const livingQueue = getLivingNomineeIds(
+      state,
+      state.defenseQueueIds.length > 0 ? state.defenseQueueIds : state.nominatedPlayerIds
+    );
+    return {
+      ...state,
+      phase: 'voting',
+      nominatedPlayerIds: livingQueue,
+      defenseQueueIds: livingQueue,
+      pendingVotes: {},
+      revoteCandidateIds: null,
+      isRevote: false,
+    };
+  }
+
+  const livingNominees = state.settings.enableNominationDefense
+    ? getLivingNomineeIds(state, state.nominatedPlayerIds)
+    : [];
+
+  if (state.settings.enableNominationDefense && livingNominees.length > 0) {
     return {
       ...state,
       phase: 'defense',
+      nominatedPlayerIds: livingNominees,
+      defenseQueueIds: livingNominees,
+      defenseCurrentIndex: 0,
+      defenseSkippedIds: [],
     };
   }
+
   return {
     ...state,
     phase: 'voting',
+    nominatedPlayerIds: [],
+    defenseQueueIds: [],
+    defenseCurrentIndex: 0,
+    defenseSkippedIds: [],
     pendingVotes: {},
     revoteCandidateIds: null,
     isRevote: false,
   };
+}
+
+export function getCurrentDefenseSpeaker(state: MafiaMatchState): MafiaPlayer | null {
+  if (state.phase !== 'defense') return null;
+  const queue = state.defenseQueueIds.length > 0 ? state.defenseQueueIds : state.nominatedPlayerIds;
+  for (let i = Math.max(0, state.defenseCurrentIndex); i < queue.length; i++) {
+    const player = state.players.find((p) => p.id === queue[i] && p.isAlive);
+    if (player) return player;
+  }
+  return null;
+}
+
+export function advanceDefenseTurn(
+  state: MafiaMatchState,
+  opts: { skipped?: boolean } = {}
+): MafiaMatchState {
+  if (state.phase !== 'defense') {
+    throw new Error('advanceDefenseTurn can only be called during defense phase.');
+  }
+
+  const queue = getLivingNomineeIds(
+    state,
+    state.defenseQueueIds.length > 0 ? state.defenseQueueIds : state.nominatedPlayerIds
+  );
+
+  if (queue.length === 0) {
+    return {
+      ...state,
+      phase: 'voting',
+      nominatedPlayerIds: [],
+      defenseQueueIds: [],
+      defenseCurrentIndex: 0,
+      pendingVotes: {},
+      revoteCandidateIds: null,
+      isRevote: false,
+    };
+  }
+
+  const rawQueue = state.defenseQueueIds.length > 0 ? state.defenseQueueIds : state.nominatedPlayerIds;
+  const activeSpeakerId = rawQueue[state.defenseCurrentIndex] || null;
+  const nextSkipped =
+    opts.skipped && activeSpeakerId && !state.defenseSkippedIds.includes(activeSpeakerId)
+      ? [...state.defenseSkippedIds, activeSpeakerId]
+      : state.defenseSkippedIds;
+
+  // Find next living nominee in queue after current index
+  const livingIdx = activeSpeakerId ? queue.indexOf(activeSpeakerId) : -1;
+  const nextLivingPos = livingIdx >= 0 ? livingIdx + 1 : state.defenseCurrentIndex + 1;
+
+  if (nextLivingPos < queue.length) {
+    return {
+      ...state,
+      nominatedPlayerIds: queue,
+      defenseQueueIds: queue,
+      defenseCurrentIndex: nextLivingPos,
+      defenseSkippedIds: nextSkipped,
+    };
+  }
+
+  // Final nominee completed -> transition to candidate-restricted secret voting
+  return {
+    ...state,
+    phase: 'voting',
+    nominatedPlayerIds: queue,
+    defenseQueueIds: queue,
+    defenseCurrentIndex: queue.length,
+    defenseSkippedIds: nextSkipped,
+    pendingVotes: {},
+    revoteCandidateIds: null,
+    isRevote: false,
+  };
+}
+
+export function getVoteRestrictionMode(
+  state: MafiaMatchState
+): 'revote' | 'nominated' | 'open' {
+  if (state.revoteCandidateIds && state.revoteCandidateIds.length > 0) {
+    return 'revote';
+  }
+  if (state.settings.enableNominationDefense && state.nominatedPlayerIds.length > 0) {
+    return 'nominated';
+  }
+  return 'open';
+}
+
+export function getEligibleVoteCandidates(state: MafiaMatchState): MafiaPlayer[] {
+  const livingPlayers = state.players.filter((p) => p.isAlive);
+  if (state.revoteCandidateIds && state.revoteCandidateIds.length > 0) {
+    const revoteSet = new Set(state.revoteCandidateIds);
+    return livingPlayers.filter((p) => revoteSet.has(p.id));
+  }
+  if (state.settings.enableNominationDefense && state.nominatedPlayerIds.length > 0) {
+    const nomSet = new Set(state.nominatedPlayerIds);
+    const nominatedLiving = livingPlayers.filter((p) => nomSet.has(p.id));
+    if (nominatedLiving.length > 0) {
+      return nominatedLiving;
+    }
+  }
+  return livingPlayers;
+}
+
+export function getEligibleVoters(state: MafiaMatchState): MafiaPlayer[] {
+  const livingPlayers = state.players.filter((p) => p.isAlive);
+  const candidates = getEligibleVoteCandidates(state);
+  if (state.settings.allowAbstention) {
+    return livingPlayers;
+  }
+  // Self-voting is strictly forbidden: if there is only 1 candidate and abstention is disabled,
+  // that sole nominee has no non-self target, while all other living players remain eligible voters.
+  if (candidates.length === 1) {
+    const soleCandidateId = candidates[0].id;
+    return livingPlayers.filter((p) => p.id !== soleCandidateId);
+  }
+  return livingPlayers;
+}
+
+export function canPlayerVoteForTarget(
+  state: MafiaMatchState,
+  voterId: string,
+  targetId: string
+): { allowed: boolean; reason?: string } {
+  if (state.phase !== 'voting') {
+    return { allowed: false, reason: 'NOT_VOTING_PHASE' };
+  }
+  const eligibleVoters = getEligibleVoters(state);
+  if (!eligibleVoters.some((v) => v.id === voterId)) {
+    return { allowed: false, reason: 'VOTER_NOT_ELIGIBLE' };
+  }
+  if (state.pendingVotes[voterId] !== undefined) {
+    return { allowed: false, reason: 'DUPLICATE_VOTE' };
+  }
+  if (targetId === 'ABSTAIN') {
+    if (!state.settings.allowAbstention) {
+      return { allowed: false, reason: 'ABSTENTION_DISABLED' };
+    }
+    return { allowed: true };
+  }
+  if (targetId === voterId) {
+    return { allowed: false, reason: 'SELF_VOTE_FORBIDDEN' };
+  }
+  const target = state.players.find((p) => p.id === targetId);
+  if (!target || !target.isAlive) {
+    return { allowed: false, reason: 'TARGET_NOT_ALIVE' };
+  }
+  const eligibleCandidates = getEligibleVoteCandidates(state);
+  if (!eligibleCandidates.some((c) => c.id === targetId)) {
+    return {
+      allowed: false,
+      reason:
+        state.revoteCandidateIds && state.revoteCandidateIds.length > 0
+          ? 'REVOTE_TARGET_RESTRICTED'
+          : 'NOMINATION_TARGET_RESTRICTED',
+    };
+  }
+  return { allowed: true };
 }
 
 export function submitMafiaVote(
@@ -608,29 +881,9 @@ export function submitMafiaVote(
   voterId: string,
   targetId: string
 ): MafiaMatchState {
-  if (state.phase !== 'voting') {
-    throw new Error('Votes can only be cast during voting phase.');
-  }
-  const voter = state.players.find((p) => p.id === voterId);
-  if (!voter || !voter.isAlive) {
-    throw new Error('Only living players may vote.');
-  }
-  if (state.pendingVotes[voterId] !== undefined) {
-    throw new Error('Duplicate votes from the same player are not allowed.');
-  }
-
-  if (targetId === 'ABSTAIN') {
-    if (!state.settings.allowAbstention) {
-      throw new Error('Abstention is disabled in match settings.');
-    }
-  } else {
-    const target = state.players.find((p) => p.id === targetId);
-    if (!target || !target.isAlive) {
-      throw new Error('Vote target must be a living player.');
-    }
-    if (state.revoteCandidateIds && !state.revoteCandidateIds.includes(targetId)) {
-      throw new Error('Revote targets are restricted to tied candidates.');
-    }
+  const check = canPlayerVoteForTarget(state, voterId, targetId);
+  if (!check.allowed) {
+    throw new Error(`Invalid vote (${check.reason || 'REJECTED'})`);
   }
 
   return {
@@ -642,15 +895,143 @@ export function submitMafiaVote(
   };
 }
 
+export function applyVotingTimeoutAbstentions(state: MafiaMatchState): MafiaMatchState {
+  if (state.phase !== 'voting') {
+    throw new Error('applyVotingTimeoutAbstentions must be called during voting phase.');
+  }
+  if (!state.settings.allowAbstention) {
+    throw new Error('ABSTENTION_DISABLED_ON_TIMEOUT');
+  }
+
+  const eligibleVoters = getEligibleVoters(state);
+  const nextPending: Record<string, string> = { ...state.pendingVotes };
+  eligibleVoters.forEach((voter) => {
+    if (nextPending[voter.id] === undefined) {
+      nextPending[voter.id] = 'ABSTAIN';
+    }
+  });
+
+  return {
+    ...state,
+    pendingVotes: nextPending,
+  };
+}
+
+function validatePendingVotesMap(
+  state: MafiaMatchState,
+  requireComplete: boolean
+): void {
+  const eligibleVoters = getEligibleVoters(state);
+  const eligibleVoterIds = new Set(eligibleVoters.map((v) => v.id));
+  const eligibleCandidates = getEligibleVoteCandidates(state);
+  const eligibleCandidateIds = new Set(eligibleCandidates.map((c) => c.id));
+
+  Object.entries(state.pendingVotes).forEach(([voterId, targetId]) => {
+    if (!eligibleVoterIds.has(voterId)) {
+      throw new Error(`Invalid ballot voter entry: ${voterId}`);
+    }
+    if (targetId === 'ABSTAIN') {
+      if (!state.settings.allowAbstention) {
+        throw new Error('Abstention ballot entry is invalid when abstention is disabled.');
+      }
+      return;
+    }
+    if (targetId === voterId) {
+      throw new Error(`Self-voting ballot entry is forbidden for voter: ${voterId}`);
+    }
+    if (!eligibleCandidateIds.has(targetId)) {
+      throw new Error(`Invalid or restricted ballot target entry: ${targetId}`);
+    }
+  });
+
+  if (requireComplete) {
+    const missing = eligibleVoters.filter((v) => state.pendingVotes[v.id] === undefined);
+    if (missing.length > 0) {
+      throw new Error(
+        `INCOMPLETE_BALLOT: Missing ${missing.length} eligible vote(s). Complete all ballots or resolve timeout.`
+      );
+    }
+  }
+}
+
+export function cancelVotingOnTimeout(state: MafiaMatchState): MafiaMatchState {
+  if (state.phase !== 'voting') {
+    throw new Error('cancelVotingOnTimeout must be called during voting phase.');
+  }
+  validatePendingVotesMap(state, false);
+
+  const nameById = new Map(state.players.map((p) => [p.id, p.name]));
+  const eligibleCandidates = getEligibleVoteCandidates(state);
+  const restriction = getVoteRestrictionMode(state);
+
+  const counts = new Map<string, number>();
+  let abstainCount = 0;
+  Object.values(state.pendingVotes).forEach((targetId) => {
+    if (targetId === 'ABSTAIN') {
+      abstainCount += 1;
+    } else {
+      counts.set(targetId, (counts.get(targetId) || 0) + 1);
+    }
+  });
+
+  const tally: MafiaVoteTallyItem[] = Array.from(counts.entries())
+    .map(([targetId, count]) => ({
+      targetId,
+      targetName: nameById.get(targetId) || targetId,
+      count,
+    }))
+    .sort((a, b) => b.count - a.count || a.targetName.localeCompare(b.targetName));
+
+  const record: MafiaVoteRoundRecord = {
+    dayNumber: state.dayNumber,
+    isRevote: state.isRevote,
+    timedOut: true,
+    candidateRestriction: restriction,
+    eligibleCandidateIds: eligibleCandidates.map((c) => c.id),
+    votesByVoterId: { ...state.pendingVotes },
+    tally,
+    abstainCount,
+    eliminatedPlayerId: null,
+    eliminatedPlayerName: null,
+    eliminatedPlayerRole: null,
+    outcome: 'timeout_no_elimination',
+  };
+
+  const event: MafiaPublicEvent = {
+    id: `evt-vote-timeout-${state.dayNumber}-${state.isRevote ? 2 : 1}`,
+    roundNumber: state.dayNumber,
+    phase: 'vote',
+    type: 'vote_timeout_none',
+  };
+
+  return {
+    ...state,
+    phase: 'vote_result',
+    nominatedPlayerIds: [],
+    defenseQueueIds: [],
+    defenseCurrentIndex: 0,
+    revoteCandidateIds: null,
+    isRevote: false,
+    latestVoteRecord: record,
+    voteHistory: [...state.voteHistory, record],
+    publicEvents: [...state.publicEvents, event],
+  };
+}
+
 export function resolveMafiaVoting(
   state: MafiaMatchState,
-  nowMs: number = Date.now()
+  nowMs: number = Date.now(),
+  opts: { timedOut?: boolean } = {}
 ): MafiaMatchState {
   if (state.phase !== 'voting') {
     throw new Error('resolveMafiaVoting must be called during voting phase.');
   }
 
+  validatePendingVotesMap(state, true);
+
   const nameById = new Map(state.players.map((p) => [p.id, p.name]));
+  const eligibleCandidates = getEligibleVoteCandidates(state);
+  const restriction = getVoteRestrictionMode(state);
   const counts = new Map<string, number>();
   let abstainCount = 0;
 
@@ -674,6 +1055,9 @@ export function resolveMafiaVoting(
     const record: MafiaVoteRoundRecord = {
       dayNumber: state.dayNumber,
       isRevote: state.isRevote,
+      timedOut: Boolean(opts.timedOut),
+      candidateRestriction: restriction,
+      eligibleCandidateIds: eligibleCandidates.map((c) => c.id),
       votesByVoterId: { ...state.pendingVotes },
       tally: [],
       abstainCount,
@@ -696,6 +1080,9 @@ export function resolveMafiaVoting(
       latestVoteRecord: record,
       voteHistory: [...state.voteHistory, record],
       publicEvents: [...state.publicEvents, event],
+      nominatedPlayerIds: [],
+      defenseQueueIds: [],
+      defenseCurrentIndex: 0,
       revoteCandidateIds: null,
       isRevote: false,
     };
@@ -710,6 +1097,9 @@ export function resolveMafiaVoting(
       const record: MafiaVoteRoundRecord = {
         dayNumber: state.dayNumber,
         isRevote: false,
+        timedOut: Boolean(opts.timedOut),
+        candidateRestriction: restriction,
+        eligibleCandidateIds: eligibleCandidates.map((c) => c.id),
         votesByVoterId: { ...state.pendingVotes },
         tally,
         abstainCount,
@@ -738,6 +1128,9 @@ export function resolveMafiaVoting(
     const record: MafiaVoteRoundRecord = {
       dayNumber: state.dayNumber,
       isRevote: state.isRevote,
+      timedOut: Boolean(opts.timedOut),
+      candidateRestriction: restriction,
+      eligibleCandidateIds: eligibleCandidates.map((c) => c.id),
       votesByVoterId: { ...state.pendingVotes },
       tally,
       abstainCount,
@@ -756,6 +1149,9 @@ export function resolveMafiaVoting(
     return {
       ...state,
       phase: 'vote_result',
+      nominatedPlayerIds: [],
+      defenseQueueIds: [],
+      defenseCurrentIndex: 0,
       revoteCandidateIds: null,
       isRevote: false,
       latestVoteRecord: record,
@@ -786,6 +1182,9 @@ export function resolveMafiaVoting(
   const record: MafiaVoteRoundRecord = {
     dayNumber: state.dayNumber,
     isRevote: state.isRevote,
+    timedOut: Boolean(opts.timedOut),
+    candidateRestriction: restriction,
+    eligibleCandidateIds: eligibleCandidates.map((c) => c.id),
     votesByVoterId: { ...state.pendingVotes },
     tally,
     abstainCount,
@@ -823,6 +1222,9 @@ export function resolveMafiaVoting(
     phase: victory ? 'ended' : 'vote_result',
     endedAtMs: victory ? nowMs : null,
     players: updatedPlayers,
+    nominatedPlayerIds: [],
+    defenseQueueIds: [],
+    defenseCurrentIndex: 0,
     revoteCandidateIds: null,
     isRevote: false,
     latestVoteRecord: record,
@@ -857,6 +1259,9 @@ export function advanceAfterVoteResult(state: MafiaMatchState): MafiaMatchState 
     ...state,
     phase: 'night',
     nightNumber: nextNightNumber,
+    nominatedPlayerIds: [],
+    defenseQueueIds: [],
+    defenseCurrentIndex: 0,
     revoteCandidateIds: null,
     isRevote: false,
     pendingVotes: {},

@@ -38,6 +38,7 @@ export const MafiaDawnScreen: React.FC<MafiaDawnScreenProps> = ({ match, onConti
       savedHeadline: 'نجح الطبيب الميداني في إحباط هجوم الليل!',
       savedDesc: 'تم صدّ محاولة الإخراج الليلية بالكامل وعاد الجميع إلى الفجر.',
       peacefulHeadline: 'مرّت الليلة دون إخراج أي لاعب.',
+      peacefulDesc: 'لم يفقد أحد مقعده هذه الليلة. تتجه المدينة الآن إلى جلسة النقاش.',
       removedHeadline: `إخراج اللاعب من الجولة: ${report.eliminatedPlayerName || ''}`,
       removedDesc: 'استُبعد هذا اللاعب من التواجد الليلي والنهاري في مدينة الظلال.',
       revealedRole: 'الدور المكشوف',
@@ -54,6 +55,7 @@ export const MafiaDawnScreen: React.FC<MafiaDawnScreenProps> = ({ match, onConti
       savedHeadline: 'Le Médecin a bloqué l’opération nocturne !',
       savedDesc: 'La protection médicale a sauvé la cible de la nuit.',
       peacefulHeadline: 'Nuit calme — aucun joueur retiré de la manche.',
+      peacefulDesc: 'Aucun joueur n’a été retiré cette nuit. Place au débat de la Cité.',
       removedHeadline: `Joueur retiré de la manche : ${report.eliminatedPlayerName || ''}`,
       removedDesc: 'Ce joueur quitte la table pour le reste de l’opération.',
       revealedRole: 'Rôle révélé',
@@ -70,6 +72,7 @@ export const MafiaDawnScreen: React.FC<MafiaDawnScreenProps> = ({ match, onConti
       savedHeadline: 'Medical Shield Blocked the Night Strike!',
       savedDesc: 'The Doctor intercepted tonight’s target and kept everyone in the round.',
       peacefulHeadline: 'Quiet Night — No operative removed.',
+      peacefulDesc: 'All living operatives return safely for today’s city discussion.',
       removedHeadline: `Removed from round: ${report.eliminatedPlayerName || ''}`,
       removedDesc: 'This operative has been removed from active play in Shadow City.',
       revealedRole: 'Confirmed Role',
@@ -126,7 +129,7 @@ export const MafiaDawnScreen: React.FC<MafiaDawnScreenProps> = ({ match, onConti
               ? copy.removedDesc
               : report.wasSavedByDoctor
               ? copy.savedDesc
-              : copy.openingDesc}
+              : copy.peacefulDesc}
           </p>
 
           {report.eliminatedPlayerId && (

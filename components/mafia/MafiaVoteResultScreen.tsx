@@ -42,6 +42,7 @@ export const MafiaVoteResultScreen: React.FC<MafiaVoteResultScreenProps> = ({
       tieRevote: 'تعادل في الأصوات! تُفتح الآن جولة إعادة بين المتعادلين.',
       tieNoElim: 'استمر التعادل أو غابت الأغلبية — لم يخرج أي لاعب هذا اليوم.',
       allAbstain: 'امتنعت الأغلبية عن التصويت — لم يخرج أي لاعب اليوم.',
+      timeoutNoElim: 'انتهى وقت التصويت دون حسم — لم يخرج أي لاعب اليوم.',
       revealedRole: 'الدور المكشوف',
       hiddenRole: 'الدور السري محجوب وفق إعدادات الجولة.',
       abstainCount: `أصوات الامتناع: ${record.abstainCount}`,
@@ -55,6 +56,7 @@ export const MafiaVoteResultScreen: React.FC<MafiaVoteResultScreenProps> = ({
       tieRevote: 'Égalité ! Un second tour s’ouvre entre les joueurs à égalité.',
       tieNoElim: 'Égalité persistante — personne n’est retiré aujourd’hui.',
       allAbstain: 'Majorité d’abstentions — aucune sortie aujourd’hui.',
+      timeoutNoElim: 'Temps écoulé sans vote complet — personne n’est retiré aujourd’hui.',
       revealedRole: 'Rôle révélé',
       hiddenRole: 'Rôle masqué selon les paramètres de partie.',
       abstainCount: `Abstentions : ${record.abstainCount}`,
@@ -68,6 +70,7 @@ export const MafiaVoteResultScreen: React.FC<MafiaVoteResultScreenProps> = ({
       tieRevote: 'Tie vote! A runoff ballot now opens between tied candidates.',
       tieNoElim: 'Vote ended in deadlock — nobody was removed today.',
       allAbstain: 'All ballots abstained — no removal today.',
+      timeoutNoElim: 'Voting timer expired without resolution — no operative removed.',
       revealedRole: 'Confirmed Role',
       hiddenRole: 'Role remains redacted per match settings.',
       abstainCount: `Abstentions: ${record.abstainCount}`,
@@ -82,6 +85,8 @@ export const MafiaVoteResultScreen: React.FC<MafiaVoteResultScreenProps> = ({
       ? copy.tieRevote
       : record.outcome === 'all_abstain'
       ? copy.allAbstain
+      : record.outcome === 'timeout_no_elimination'
+      ? copy.timeoutNoElim
       : copy.tieNoElim;
 
   return (
